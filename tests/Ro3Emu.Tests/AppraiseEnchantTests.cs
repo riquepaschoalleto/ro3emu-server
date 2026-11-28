@@ -28,7 +28,7 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         _app = ServerHost.Create([], o =>
         {
             o.DataDir = _dataDir;
-            o.GameDataDir = Path.Combine(RepoRoot(), "data");
+            o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = httpPort;
             o.MicroGatePort = microPort;
             o.GameGatePort = gamePort;
@@ -41,7 +41,6 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
     {
         await _app.StopAsync();
         await _app.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try { Directory.Delete(_dataDir, true); } catch (IOException) { }
     }
 
@@ -78,6 +77,7 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
     {
         await Gm("alice", "!quest done 10103020");
         await Gm("alice", "!lvl 50");
+        await Gm("alice", "!job 1100"); // Gear asks a first job (_kJobNeed)
     }
 
     private async Task<InvItem> Give(int entry, int count = 1, string account = "alice")
@@ -98,6 +98,56 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         return await Next(bot, CharacterService.EquipItemOpr, EquipItemOprResp.Parser);
     }
 
+    // RefiningEffectTable level 1 is [7 grids, +3]: the grids count while they wear a piece (the resonance panel).
+    [ClientDataFact]
+    public async Task ResonanceCountsTheWornGridsAndTheReplyCarriesIt()
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm("alice", "!quest done 10103020");
+        await Gm("alice", "!lvl 20");
+        await Gm("alice", "!job 1100"); // a Swordman has an off-hand piece; a Novice has none
+        // One piece a level-20 Swordman may wear for each grid 1-7: a one-handed weapon, an off-hand, then parts 4-6, two of 7.
+        var data = Service<GameData>();
+        var rows = data.Table("ItemConfig").Values.Where(r => GameData.Int(r, "_iType") == 5 && GameData.Int(r, "_iLevelNeed") <= 20
+            && (r.TryGetProperty("_kJobNeed", out var jobs) && jobs.ValueKind == JsonValueKind.Array
+                ? jobs.EnumerateArray().Any(j => GameData.Number(j) is 0 or 1100) || jobs.GetArrayLength() == 0 : true)).ToList();
+        var owned = Session().Items.Select(i => (long)i.Entry).ToHashSet(); // the starter kit's shirt is part 4 too
+        long Pick(int part, int skip = 0) => rows.Where(r => GameData.Int(r, "_iEquipPart") == part)
+            .Select(r => GameData.Int(r, "_iID")).Where(id => !owned.Contains(id)).Skip(skip).First();
+        long[] entries = [Pick(2), Pick(3), Pick(4), Pick(5), Pick(6), Pick(7), Pick(7, 1)];
+        var gear = new List<InvItem>();
+        foreach (long entry in entries) gear.Add(await Give((int)entry));
+        // Only pieces whose config asks for appraisal come unappraised; the batch takes those.
+        var unappraised = gear.Where(g => g.Attrs?.GetValueOrDefault(3) != 1).Select(g => g.Guid).ToList();
+        if (unappraised.Count > 0)
+        {
+            await alice.SendGameAsync(AppraisalService.Appraise, new EquipAppraiseReq { ItemGuids = { unappraised } });
+            Assert.Equal(0, (await Next(alice, AppraisalService.Appraise, EquipAppraiseResp.Parser)).Result);
+        }
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Account == "alice");
+        var equipment = _app.Services.GetRequiredService<EquipmentService>();
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(async () =>
+        {
+            Assert.NotNull(await equipment.GmSetLevelAsync(session, [1, 2, 3, 4, 5, 6, 7], 3, refine: true));
+            Assert.NotNull(await equipment.GmSetLevelAsync(session, [1, 2, 3, 4, 5, 6, 7], 30, refine: false));
+        });
+
+        EquipItemOprResp worn = null!;
+        foreach (var piece in gear.Take(6))
+        {
+            worn = await Wear(alice, piece.Guid);
+            Assert.Equal(0, worn.Result);
+        }
+        Assert.Equal((0, 0), (worn.RefineEffectLv, worn.StrengthenEffectLv)); // six worn grids of seven
+        worn = await Wear(alice, gear[6].Guid);
+        Assert.Equal(0, worn.Result);
+        Assert.Equal(1, worn.RefineEffectLv);
+        Assert.True(worn.StrengthenEffectLv > 0);
+        var removed = await Wear(alice, gear[0].Guid, remove: true);
+        Assert.Equal(0, removed.Result);
+        Assert.Equal((0, 0), (removed.RefineEffectLv, removed.StrengthenEffectLv)); // the empty grid keeps its level, not its count
+    }
+
     [ClientDataFact]
     public async Task AppraisalPreservesGuidAndRollsAndSurvivesRelog()
     {
@@ -106,6 +156,7 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         await using (var alice = await InWorld("Alice"))
         {
             await Gm("alice", "!quest done 10103020");
+            await Gm("alice", "!lvl 20"); // Orange's _iLevelNeed
             var gear = await Give(Orange);
             guid = gear.Guid;
             attrs = new(gear.Attrs!);
@@ -350,12 +401,12 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         var scroll = await Give(Scroll, stack);
         await Gm("alice", "!item 2 10000");
         string before = Snapshot();
-        long version = Session().SyncVersions[CharacterService.ItemsSync];
+        long version = Session().Profile.SyncVersions[CharacterService.ItemsSync];
         string target = failCurrency ? $"role WHEN NEW.id = {Session().Role!.Id}" : $"item WHEN NEW.guid = {gear.Guid}";
         ExecuteSql($"CREATE TRIGGER fail_enchant BEFORE UPDATE ON {target} BEGIN SELECT RAISE(ABORT, 'injected enchant write failure'); END;");
         Assert.Equal(ErrorCodes.Unknown, (await Apply(alice, gear.Guid, scroll.Guid)).Result);
         Assert.Equal(before, Snapshot());
-        Assert.Equal(version, Session().SyncVersions[CharacterService.ItemsSync]);
+        Assert.Equal(version, Session().Profile.SyncVersions[CharacterService.ItemsSync]);
         ExecuteSql("DROP TRIGGER fail_enchant;");
         Assert.Equal(0, (await Apply(alice, gear.Guid, scroll.Guid)).Result);
         // A completed task award may have replaced the inventory snapshot since Give returned.
@@ -384,6 +435,67 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         Assert.Equal(0, (await Next(alice, AppraisalService.Appraise, EquipAppraiseResp.Parser)).Result);
     }
 
+    /// <summary>
+    /// Skill-only rows install with an empty attr map. 1011607 "Crimson · Realm-Breaking Power" names SpecialEffectConfig
+    /// 15000040 [11, 1004, 10, 221, 20]: 20 of attribute 221 per lit Crimson (1004) mark on the worn echoes, up to 10.
+    /// </summary>
+    [ClientDataFact]
+    public async Task SkillOnlyEnchantInstallsAndScalesWithWornEchoElements()
+    {
+        const int skillOnly = 1011607, echo = 1850101;
+        await using var alice = await InWorld("Alice");
+        await OpenEnchant();
+        var gear = await Give(Gear);
+        Assert.Equal(0, (await Wear(alice, gear.Guid)).Result);
+        var scroll = await Give(skillOnly);
+        await Gm("alice", "!item 2 10000");
+        var reply = await Apply(alice, gear.Guid, scroll.Guid);
+        Assert.Equal((0, skillOnly), (reply.Result, reply.EnchantId));
+        var equip = await Next(alice, CharacterService.EquipSync, DBEquipInfoIncrement.Parser,
+            m => m.Items.GetValueOrDefault(gear.Guid)?.Inc?.Enchantment.ContainsKey(skillOnly) == true);
+        Assert.Empty(equip.Items[gear.Guid].Inc.Enchantment[skillOnly].All.Attr);
+        Assert.Empty(Service<ItemStore>().Load(Session().Role!.Id).Single(i => i.Guid == gear.Guid).Enchantments[skillOnly].Attr);
+
+        var character = Service<CharacterService>();
+        var (none, one, capped, otherMark, unworn) = await Service<GameLoop>().InvokeAsync(() =>
+        {
+            var s = Session();
+            var none = character.Stats(s)[221];
+            Deploy(s, 1004, echoes: 1, lit: 1);
+            var one = character.Stats(s)[221];
+            Deploy(s, 1004, echoes: 4, lit: 4); // 16 lit marks, capped at 10
+            var capped = character.Stats(s)[221];
+            Deploy(s, 1001, echoes: 4, lit: 4); // another element
+            var otherMark = character.Stats(s)[221];
+            Deploy(s, 1004, echoes: 4, lit: 4);
+            Live(gear.Guid).Grid = 0; // the enchanted gear in the bag adds nothing
+            var unworn = character.Stats(s)[221];
+            Live(gear.Guid).Grid = 1;
+            return Task.FromResult((none, one, capped, otherMark, unworn));
+        });
+        Assert.Equal(none + 20, one);
+        Assert.Equal(none + 200, capped);
+        Assert.Equal(none, otherMark);
+        Assert.Equal(none, unworn);
+
+        static void Deploy(GameSession s, long mark, int echoes, int lit)
+        {
+            s.Profile.Emblems.Plans[s.Profile.Emblems.CurrentPlan].Slots.Clear();
+            s.Items.RemoveAll(i => i.Entry == echo);
+            for (int slot = 1; slot <= echoes; slot++)
+            {
+                var item = new InvItem
+                {
+                    Entry = echo, Stack = 1, Pack = 5, Sort = 100 + slot, Guid = 9_000_000 + slot,
+                    Attrs = new() { [1001] = 0, [10001] = 2, [10002] = slot }
+                };
+                for (int i = 0; i < lit; i++) item.Attrs[1021 + i] = mark;
+                s.Items.Add(item);
+                s.Profile.Emblems.Plans[s.Profile.Emblems.CurrentPlan].Slots[slot] = item.Guid;
+            }
+        }
+    }
+
     [ClientDataFact]
     public async Task EnchantRefusalsPreserveBothPlayersItemsCurrencyAndStats()
     {
@@ -397,7 +509,6 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         var wrongType = await Give(2010540);
         var overLevel = await Give(2030640);
         var unappraised = await Give(2030550);
-        var skillOnly = await Give(1011607);
         await Gm("alice", "!item 2 10000");
         await Refuse(gear.Guid, scroll.Guid, ErrorCodes.FeatureUnavailable);
         await Gm("alice", "!lvl 50"); // enchant's own condition holds, its parent is still closed
@@ -415,7 +526,6 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
             (wrongType.Guid, scroll.Guid, ErrorCodes.EnchantParameter),
             (overLevel.Guid, scroll.Guid, ErrorCodes.EnchantParameter),
             (unappraised.Guid, scroll.Guid, ErrorCodes.EquipNotAppraised),
-            (gear.Guid, skillOnly.Guid, ErrorCodes.FeatureUnavailable),
         }) await Refuse(target, material, error);
         await Gm("alice", "!delitem 2 1");
         await Refuse(gear.Guid, scroll.Guid, ErrorCodes.EnchantMaterials);
@@ -439,6 +549,7 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         long guid;
         await using (var alice = await InWorld("Alice"))
         {
+            await Gm("alice", "!lvl 20"); // Orange's _iLevelNeed, or it comes off at the next login
             var gear = await Give(Orange);
             guid = gear.Guid;
             await Service<GameLoop>().InvokeAsync(async () =>
@@ -521,6 +632,7 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
                         entry INTEGER NOT NULL, stack INTEGER NOT NULL, pack INTEGER NOT NULL, sort INTEGER NOT NULL,
                         grid INTEGER NOT NULL DEFAULT 0, attrs TEXT);
                     INSERT INTO item (role_id, entry, stack, pack, sort, attrs) VALUES ($role, 2030540, 1, 2, 1, '{"3":1,"30":103,"60":100}');
+                    PRAGMA user_version = 0;
                     """, ("$role", roleId));
         }
         new AccountStore(options).Dispose(); // opening the old database migrates it; a second open must be harmless
@@ -558,13 +670,6 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
     private void ExecuteSql(string sql)
     {
         FixtureSql.Execute(Service<AccountStore>(), sql);
-    }
-
-    private static string RepoRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "Ro3Emu.slnx"))) return dir.FullName;
-        throw new DirectoryNotFoundException("repository root");
     }
 
 }

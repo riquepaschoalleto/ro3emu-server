@@ -116,3 +116,9 @@ O usuário relatou que **a árvore de habilidades está bastante problemática**
 O codigo da nova versao contem as correcoes oficiais: #234 (alvo nao reinicia swing), #290 (interrupcao do cast), #327 (arma/montaria definem ataque normal), #336 (tecla de ataque segurada nao acelera swing), #349/#355 (ataque cancelado por movimento), #350 (condicoes de habilidade), #353 (habilidade em movimento) e #317 (logs Lua causadores de microtravamentos em Auto-Battle).
 
 ATENCAO: nenhuma dessas alteracoes confirma a correcao visual das animacoes [1]/[4] ou da contagem grafica de cooldown no cliente de teste. Reproduzir e medir com clique unico, pressionamentos rapidos e batalha automatica antes de considerar os bugs resolvidos. Compilacao e teste local ainda pendentes.
+
+## Integração upstream #642 — 28/11/2026
+
+**Evidência do usuário após a integração #358:** os testes reais no jogo indicaram que ataque básico [1], Double Strafe/Rajada [4] e cooldowns visuais passaram a funcionar corretamente. A habilidade Double Strafe Nv.10 havia mostrado recarga 0.0 s no tooltip; não se deve adicionar CD artificial. O relato não equivale a medição automática de rede nem garante que a versão #642 esteja sem regressões.
+
+A atualização oficial até PR #642 inclui alterações amplas em dano, modos de skill, perks, áreas de efeito e sistema de aggro. Regressão para o teste isolado: confirmar ritmo normal de [1]/[4], dano em dois hits, CDs apenas quando positivos, auto-battle, builds, habilidades da barra, logout e persistência. Registrar SHA e resultados reais antes de declarar aprovação.

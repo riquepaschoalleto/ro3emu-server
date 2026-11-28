@@ -112,3 +112,11 @@ Nao considerar nenhum item acima validado apenas pela sincronizacao no GitHub.
 Base oficial: 945ba9475ac5e97ebce3a07c3eb1f3e1adf9890e. Integracao preparada em branch auxiliar, preservando a documentacao, o script de teste e a traducao PT-BR/English (599 entradas). O painel usa o tema nativo do upstream; o seletor de idioma e o botao de tema ficam no rodape. O sistema de tema personalizado anterior foi retirado.
 
 Nao houve compilacao .NET ou teste no Windows nesta operacao remota. Validar combate basico, Rajada de Flechas, cooldown grafico, auto-battle, login, 2FA, banco de teste e novos menus antes de usar a versao principal. Manter intocados cliente e dados principais.
+
+## Integração upstream #642 — 28/11/2026
+
+Esta revisão incorpora o código oficial `d3dd975413458e0758946e2dc9b0a3c960a9c2bc` preservando a camada de idioma (PT-BR/English), botão do tema oficial no rodapé, script isolado e os registros históricos. `src/Ro3Emu.Panel/www/app.js` e `index.html` não receberam alterações novas no upstream desde #358; os arquivos de páginas e recursos oficiais continuam os da base #642.
+
+**Novo requisito:** SDK **.NET 11.0.100** para compilar o código, mantendo binário `net10.0`. A release v1.0.37 exige uma migração para schema SQLite 5. O script de TESTE faz cópia pre-migração do conjunto DB/WAL/SHM com os processos parados; não substitui nem migra o banco principal. Executar `powershell -NoProfile -ExecutionPolicy Bypass -File "D:\PROJETOS\RO3\RO3Emu-Codigo\scripts\INICIAR_RO3_TESTE_WEB.ps1" -Branch integration/upstream-642-20261128` para validar a integração isolada (sem executar com pastas principais).
+
+**Estado da validação:** merge feito no GitHub; build, CI do fork, inicialização real, tradução/UI, migração e combate na instalação de teste ainda não foram confirmados. Não declarar pronto para produção antes desses resultados.

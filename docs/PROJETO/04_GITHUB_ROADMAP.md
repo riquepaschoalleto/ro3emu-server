@@ -62,3 +62,12 @@ Decisão do usuário **após** testes suficientes de combate e funcionalidade do
 - Preservar PT-BR/English, atualizar vocabulario das paginas novas e usar exclusivamente o tema oficial claro/escuro, mantendo os controles no rodape.
 - Validar primeiro no Windows TESTE: build .NET Release, inicializacao do painel, contas GM/2FA, navegacao, banco, ataques [1]/[4], cooldown visual e Auto-Battle.
 - So apos resultado medido considerar a instalacao principal; nao baixar outra copia do cliente.
+
+## Integração upstream #642 — 28/11/2026
+
+- **Fonte oficial:** `d3dd975413458e0758946e2dc9b0a3c960a9c2bc`, PR #642.
+- **Base própria preservada:** `dev/ro3-stabilization` `3bb278f7b212e99bc070afc9554261e6a45cd232`.
+- **Branch de integração/revisão:** `integration/upstream-642-20261128`, com dois ancestrais no merge (fork e upstream), sem alterar a `main`.
+- Os 12 arquivos próprios persistem: documentação, inicialização TESTE, locale PT-BR e preferências. `app.js` e `index.html` oficiais são idênticos aos da base #358, portanto seus ajustes locais não substituem alterações novas nesses arquivos.
+- Atualizar documentação e script para SDK .NET 11 e banco SQLite schema 5 apenas no TESTE.
+- **Portão obrigatório:** CI/build, teste do painel, tradução e troca de tema, login/contas, regressão in-game, migração e retorno com backup. Sem evidência não mesclar na branch estável; conteúdo próprio continua fora de escopo.

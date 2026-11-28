@@ -18,6 +18,7 @@ public readonly partial record struct BuffConfig(JsonElement Row)
     [ConfigField("_iMaxStack")] public partial long MaxStack { get; }
     [ConfigField("_iMultiSource")] public partial long MultiSource { get; }
     [ConfigField("_iName")] public partial double[] Name { get; }
+    [ConfigField("_iOffline")] public partial long Offline { get; }
     [ConfigField("_iSceneClear")] public partial long SceneClear { get; }
     [ConfigField("_iShowIcon")] public partial long ShowIcon { get; }
     [ConfigField("_iStackType")] public partial long StackType { get; }
@@ -32,5 +33,9 @@ public readonly partial record struct BuffConfig(JsonElement Row)
     [ConfigField("_kData1")] public partial long[] Data1 { get; }
     [ConfigField("_kDescData")] public partial string[] DescData { get; }
     [ConfigField("_kLogicData")] public partial long[] LogicData { get; }
+    [ConfigField("_kMaxMultiSourceCount")] public partial long[] MaxMultiSourceCount { get; }
     [ConfigField("_kSkillAttributeList")] public partial JsonElement? SkillAttributeList { get; }
+
+    /// <summary>The description's "@{n}" values (SkillConfig.DescriptionArgs).</summary>
+    public double[] DescriptionArgs() => SkillConfig.ArgsOf(Description);
 }
