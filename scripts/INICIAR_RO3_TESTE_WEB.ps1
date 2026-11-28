@@ -3,7 +3,9 @@
 # Opcional: -ContaGM NOME_DA_CONTA (login da conta, nao nome do personagem).
 param(
     [string]$BaseDir = 'D:\PROJETOS\RO3',
-    [string]$ContaGM
+    [string]$ContaGM,
+    [ValidateSet('dev/ro3-stabilization', 'integration/upstream-642-20261128')]
+    [string]$Branch = 'dev/ro3-stabilization'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -41,8 +43,8 @@ if (Get-Process -Name 'ro3','RO3Emu','Ro3Emu.Server' -ErrorAction SilentlyContin
 
 $sdks = @(& dotnet --list-sdks)
 VerifyExit 'Consulta ao SDK'
-if (!($sdks | Where-Object { $_ -match '^10\.' })) {
-    throw "O .NET 10 SDK nao foi encontrado."
+if (!($sdks | Where-Object { $_ -match '^11\.' })) {
+    throw "O SDK .NET 11 e obrigatorio para compilar este upstream (global.json = 11.0.100)."
 }
 $dirty = @(& git -C $repo status --porcelain)
 VerifyExit 'Verificacao Git'
@@ -50,39 +52,51 @@ if ($dirty.Count -gt 0) {
     throw "Ha modificacoes locais no repositorio. Nenhuma foi sobrescrita."
 }
 
-Write-Host 'Atualizando a branch de testes (sem force/reset)...' -ForegroundColor Cyan
+Write-Host "Atualizando a branch de testes $Branch (sem force/reset)..." -ForegroundColor Cyan
 & git -C $repo fetch origin
 VerifyExit 'git fetch'
-& git -C $repo show-ref --verify --quiet 'refs/heads/dev/ro3-stabilization'
+& git -C $repo show-ref --verify --quiet "refs/heads/$Branch"
 if ($LASTEXITCODE -eq 0) {
-    & git -C $repo switch 'dev/ro3-stabilization'
+    & git -C $repo switch $Branch
 } else {
-    & git -C $repo switch --track 'origin/dev/ro3-stabilization'
+    & git -C $repo switch --track "origin/$Branch"
 }
 VerifyExit 'git switch'
-& git -C $repo merge --ff-only 'origin/dev/ro3-stabilization'
+& git -C $repo merge --ff-only "origin/$Branch"
 VerifyExit 'git merge --ff-only'
-& git -C $repo merge-base --is-ancestor '7cf31d446d957c9355dc5e9a85910c3faf3624f7' HEAD
+& git -C $repo merge-base --is-ancestor 'd3dd975413458e0758946e2dc9b0a3c960a9c2bc' HEAD
 VerifyExit 'Confirmacao do upstream sincronizado'
 
 $db = Join-Path $dados 'data\ro3emu.db'
 if (Test-Path -LiteralPath $db -PathType Leaf) {
+    # A migracao do schema 5 nao e reversivel pela versao antiga.
+    # Preservar o conjunto SQLite, inclusive WAL/SHM quando existirem, com o servidor parado.
     $backupDir = Join-Path $dados 'backups-before-upstream'
-    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
-    $backup = Join-Path $backupDir ("ro3emu-{0}.db" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    Copy-Item -LiteralPath $db -Destination $backup -ErrorAction Stop
-    Write-Host "Backup do banco de TESTE: $backup" -ForegroundColor Green
+    $backup = Join-Path $backupDir ("before-642-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Path $backup -Force | Out-Null
+    foreach ($name in @('ro3emu.db', 'ro3emu.db-wal', 'ro3emu.db-shm')) {
+        $from = Join-Path (Split-Path -Parent $db) $name
+        if (Test-Path -LiteralPath $from -PathType Leaf) {
+            Copy-Item -LiteralPath $from -Destination (Join-Path $backup $name) -ErrorAction Stop
+        }
+    }
+    Write-Host "Copia pre-migracao do banco de TESTE: $backup" -ForegroundColor Green
 }
 
 $env:RO3_CLIENT_DIR = $cliente
 Write-Host 'Compilando servidor + painel web + cliente + exportador...' -ForegroundColor Cyan
-foreach ($project in @('Ro3Emu.Server','Ro3Emu.ClientHooks','Ro3Emu.Loc','Ro3Emu.Setup')) {
-    $args = @('build', (Join-Path $repo "src\$project"), '-c','Release','-v','q','--nologo')
-    if ($project -in @('Ro3Emu.ClientHooks','Ro3Emu.Loc')) {
-        $args += "-p:ClientManaged=$managed"
+Push-Location -LiteralPath $repo
+try {
+    foreach ($project in @('Ro3Emu.Server','Ro3Emu.ClientHooks','Ro3Emu.Loc','Ro3Emu.Setup')) {
+        $args = @('build', (Join-Path $repo "src\$project"), '-c','Release','-v','q','--nologo')
+        if ($project -in @('Ro3Emu.ClientHooks','Ro3Emu.Loc')) {
+            $args += "-p:ClientManaged=$managed"
+        }
+        & dotnet @args
+        VerifyExit "Build $project"
     }
-    & dotnet @args
-    VerifyExit "Build $project"
+} finally {
+    Pop-Location
 }
 if (!(Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "Executavel do gerenciador compilado nao encontrado: $executable"

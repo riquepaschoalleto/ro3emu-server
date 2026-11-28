@@ -94,3 +94,13 @@ Posteriormente, foram criadas cópias locais de teste e uma compilação anterio
 Integracao na branch de desenvolvimento a partir de aethai/ro3emu-server 945ba9475ac5e97ebce3a07c3eb1f3e1adf9890e, 409 commits posteriores a #207. Os arquivos de teste e docs/PROJETO foram preservados. A traducao PT-BR/English foi estendida para 599 entradas; o tema personalizado foi substituido pelo tema nativo do desenvolvedor, com controles no rodape. A branch principal do fork permanece intocada.
 
 A integracao no GitHub nao comprova build ou execucao no Windows. Validar somente no ambiente TESTE e nao promover automaticamente para a instalacao principal. Os resumos antigos abaixo sao historicos.
+
+## Integração upstream #642 — 28/11/2026
+
+- Nova base oficial escolhida: `aethai/ro3emu-server` `d3dd975413458e0758946e2dc9b0a3c960a9c2bc` (PR #642). O histórico anterior fica preservado acima.
+- Branch de preparação: `integration/upstream-642-20261128`, partindo de `dev/ro3-stabilization` `3bb278f7b212e99bc070afc9554261e6a45cd232`. **Não equivale a versão testada ou implantada.**
+- O merge incorpora o código oficial e preserva 12 arquivos próprios: seis documentos, iniciador PowerShell isolado, tradução PT-BR/English, preferências e posicionamento dos controles no rodapé do tema nativo.
+- A `main` do fork e os dados/cliente PRINCIPAIS não foram alterados. Não executar a nova build contra `RO3Emu` ou `ROO_PC`.
+- O upstream agora requer **SDK .NET 11.0.100** para compilação, mas mantém executáveis `net10.0`. A release v1.0.37 migra dados para SQLite schema 5: criar cópia íntegra dos arquivos SQLite do ambiente TESTE antes de qualquer inicialização, pois o rollback requer o banco anterior.
+- Combate [1]/[4] e indicadores de CD foram relatados como corrigidos pelo usuário após a integração #358; esta evidência de uso não confirma a ausência de regressão na #642.
+- **Validação pendente:** build Release, testes automatizados, painel/idiomas/tema e cliente real com banco TESTE, incluindo migração, login, combate e persistência. Não promover à branch de desenvolvimento ou à instalação principal antes dos testes.

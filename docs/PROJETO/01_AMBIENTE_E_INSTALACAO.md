@@ -100,3 +100,9 @@ Nenhuma verificação atual do SDK instalado foi enviada pelo usuário após o c
 - Branch upstream: `main`; alterações próprias e documentação previstas em `dev/ro3-stabilization` após o fork.
 - O repositório remoto deve conter **código e documentação**. Não enviar o cliente instalado, arquivos `.bytes`, conteúdo extraído de 22,6 GB, `.json` exportados do cliente, banco de dados, chaves ou patches compilados.
 - O local real de quaisquer pastas de teste no Windows ainda precisa ser verificado. Nunca confundir `RO3Emu-TESTE` com o servidor principal.
+
+## Integração upstream #642 — 28/11/2026
+
+O `global.json` do commit oficial `d3dd975413458e0758946e2dc9b0a3c960a9c2bc` exige **SDK 11.0.100 (`latestPatch`)** para compilar; os projetos de servidor e gerenciador continuam visando `net10.0`. As instruções anteriores com SDK 10 descrevem a época em que foram escritas. Verificar `dotnet --list-sdks` no PC antes de testar.
+
+A versão oficial recente migra o banco para schema 5. Utilizar **somente** o cliente `ROO_PC-TESTE` e dados `RO3Emu-TESTE`. Fazer cópia completa de `ro3emu.db` junto de `ro3emu.db-wal` e `ro3emu.db-shm` quando existirem, com servidor parado. Restaurar a cópia anterior para voltar à versão antiga. Nunca experimentar migração nos dados principais.

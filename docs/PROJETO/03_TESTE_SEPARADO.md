@@ -93,3 +93,9 @@ Quando surgir nova versão, acrescentar linha; nunca sobrescrever registros ante
 ## Depois do teste
 
 Registrar data, commit SHA, resultado de compilação, erros, logs e comparação com o vídeo original. Se o bug persistir, desenvolver correção no código-fonte **isolado**, acompanhada de teste de regressão. Nunca concluir "estável para servidor público" com base apenas neste teste de combate.
+
+## Integração upstream #642 — 28/11/2026
+
+A branch `integration/upstream-642-20261128` preserva as instalações existentes; NÃO equivale a autorização para atualizar o servidor principal. Para testar antes de integrar em `dev/ro3-stabilization`, executar o iniciador isolado com `-Branch integration/upstream-642-20261128` no Windows e somente depois de instalar o SDK .NET 11. O script confirma a ancestralidade do commit oficial #642 e copia banco de TESTE com seus arquivos WAL/SHM, se presentes.
+
+Após executar, registrar o SHA da build, os resultados do dotnet build/test (sem e com dados do cliente), a versão do cliente de teste e a evidência de migração/reinício. Repetir login, idiomas e tema do painel, combate [1]/[4], cooldowns, habilidades, missão, inventário, personagem e persistência. Só considerar a promoção para `dev/ro3-stabilization` após os testes, preservando também o backup e a branch anterior.
