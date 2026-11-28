@@ -161,7 +161,7 @@ public sealed class MonsterControlTests
             Assert.False(f.Buffs.UnitHasGroup(monster, BuffService.FreezeGroup));
             Assert.False(f.Buffs.UnitForbidden(monster, ForbiddenState.Walk));
             Assert.True(f.Buffs.UnitHasGroup(monster, FrozenAfter / 100));
-            Assert.False(f.Buffs.HasGuardianUnitBuffs(monster)); // an ordinary follow-up, as its cause
+            Assert.False(f.Buffs.HasUnitCombatBuffs(monster)); // an ordinary follow-up, as its cause
         });
     }
 
@@ -189,7 +189,7 @@ public sealed class MonsterControlTests
                 f.Session.Position.Z = PlayerZ;
                 // The fixture role has no HP (no attribute rows) and would fall at the first hit; the fight must last.
                 var character = f._host.Service<CharacterService>();
-                character.DynamicProperties.Add(_ => [(MaxHpAttribute, LastingHp), (HpAttribute, LastingHp)]);
+                character.DynamicProperties.Subscribe(_ => [(MaxHpAttribute, LastingHp), (HpAttribute, LastingHp)]);
                 await character.RefreshStatsAsync(f.Session);
             });
             return f;

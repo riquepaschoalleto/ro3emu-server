@@ -22,9 +22,9 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
     private const string CrashDirEnv = "RO3_STEP13A_REFINE_CRASH_DIR", CrashBarrierEnv = "RO3_STEP13A_REFINE_BARRIER";
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private static readonly Lazy<EconomyCatalog> Catalog = new(() =>
-        EconomyCatalog.Load(Path.Combine(RepoRoot(), "data")));
+        EconomyCatalog.Load(Path.Combine(ClientData.RepoRoot, "data")));
     private readonly string _directory = Environment.GetEnvironmentVariable(CrashDirEnv)
-        ?? Path.Combine(RepoRoot(), ".loadtest-temp", "ro3-refine-economy-" + Guid.NewGuid().ToString("N"));
+        ?? Path.Combine(ClientData.RepoRoot, ".loadtest-temp", "ro3-refine-economy-" + Guid.NewGuid().ToString("N"));
     private WebApplication _app = null!;
     private string _http = "";
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
@@ -36,7 +36,7 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
         var (web, micro, game) = TestPorts.FreePorts();
         _app = ServerHost.Create([], o =>
         {
-            o.DataDir = _directory; o.GameDataDir = Path.Combine(RepoRoot(), "data");
+            o.DataDir = _directory; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = game;
         });
         await _app.StartAsync();
@@ -109,6 +109,28 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
             costs.Where(p => p.Item1 == 2).Sum(p => (long)p.Item2));
     }
 
+    /// <summary>Issue #362: the unset refineLv of a failed roll can be stored as +0 by the client, and its 5007 would change
+    /// nothing, so the panel stayed at +0 asking +0 materials. A full 5007, the only one the client takes levels from, carries the real level before the paid bag redraws it.</summary>
+    [ClientDataFact]
+    public async Task AFailedRollSendsTheRealLevelBeforeTheBag()
+    {
+        await using var bot = await Prepared();
+        Service<EquipmentService>().RefineRoll = bound => bound - 1; // fails, and does not demote
+        var earlier = bot.Inbox.Snapshot().ToHashSet(ReferenceEqualityComparer.Instance);
+        Assert.Equal((0, 0), (await Refine(bot)) is var reply ? (reply.Result, reply.RefineLv) : default);
+        BotEvent[] after = [];
+        for (var until = DateTime.UtcNow + Wait; DateTime.UtcNow < until; await Task.Delay(20))
+        {
+            after = [.. bot.Inbox.Snapshot().Where(e => !earlier.Contains(e))];
+            if (after.Any(e => e.IsGame(CharacterService.ItemsSync))) break;
+        }
+        int level = Array.FindIndex(after, e => e.IsGame(CharacterService.EquipSync)
+            && DBEquipInfoIncrement.Parser.ParseFrom(e.Body) is { SyncAllMark: true } full && full.ItemsRefine[Grid].All == 5);
+        int bag = Array.FindIndex(after, e => e.IsGame(CharacterService.ItemsSync));
+        Assert.True(level >= 0, "no 5007 with the real level");
+        Assert.True(level < bag, "the bag came first");
+    }
+
     [ClientDataFact]
     public async Task HeldPaidFailurePublishesNeitherDebitNorLuckUntilCommit()
     {
@@ -130,8 +152,8 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
             Assert.False(command.IsCompleted);
             await Service<GameLoop>().InvokeAsync(() =>
             {
-                Assert.Equal(5, Session.EquipLevels.Refine[Grid]);
-                Assert.Equal(0, Session.EquipLevels.Luck.GetValueOrDefault(Grid));
+                Assert.Equal(5, Session.Profile.EquipLevels.Refine[Grid]);
+                Assert.Equal(0, Session.Profile.EquipLevels.Luck.GetValueOrDefault(Grid));
                 Assert.Equal(beforeMaterial, MaterialCount());
                 Assert.Equal(beforeCurrency, Currency());
                 return Task.CompletedTask;
@@ -162,7 +184,7 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
                 Service<OwnerRegistry>().RunSessionAsync("dispatcher", [ReservationKey.Role(session.Role!.Id)], session,
                     () => Service<EquipmentService>().RefineAsync(session,
                         new RefineEquipmentReq { EquipPos = (EquipGridType)Grid }))));
-            Assert.Equal((5, 0), (session.EquipLevels.Refine[Grid], session.EquipLevels.Luck.GetValueOrDefault(Grid)));
+            Assert.Equal((5, 0), (session.Profile.EquipLevels.Refine[Grid], session.Profile.EquipLevels.Luck.GetValueOrDefault(Grid)));
             Assert.Equal((5, 0), (Saved().Refine[Grid], Saved().Luck.GetValueOrDefault(Grid)));
             Assert.Equal(beforeMaterial, MaterialCount());
             Assert.Equal(beforeCurrency, Currency());
@@ -234,12 +256,12 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
     [ClientDataFact]
     public async Task ProcessDeathAfterPaidFailureCommitRestartsWithChargeLevelLuckAndReceipt()
     {
-        string crashDir = Path.Combine(RepoRoot(), ".loadtest-temp", "ro3-refine-crash-" + Guid.NewGuid().ToString("N"));
+        string crashDir = Path.Combine(ClientData.RepoRoot, ".loadtest-temp", "ro3-refine-crash-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(crashDir);
         string barrier = Path.Combine(crashDir, "committed.json");
         var start = new ProcessStartInfo("dotnet")
         {
-            WorkingDirectory = RepoRoot(), UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = ClientData.RepoRoot, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true,
         };
         foreach (string argument in new[] { "vstest", typeof(EquipmentRefineEconomyTests).Assembly.Location,
@@ -274,7 +296,7 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
             var (web, micro, game) = TestPorts.FreePorts();
             restarted = ServerHost.Create([], o =>
             {
-                o.DataDir = crashDir; o.GameDataDir = Path.Combine(RepoRoot(), "data");
+                o.DataDir = crashDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
                 o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = game;
             });
             await restarted.StartAsync();
@@ -307,7 +329,7 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
             await bot.LoginAsync("alice", "pw"); await bot.EnterGateAsync();
             await bot.EnterWorldAsync(record.Role);
             var session = restarted.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Role?.Id == record.Role);
-            Assert.Equal((5, 500), (session.EquipLevels.Refine[Grid], session.EquipLevels.Luck[Grid]));
+            Assert.Equal((5, 500), (session.Profile.EquipLevels.Refine[Grid], session.Profile.EquipLevels.Luck[Grid]));
             Assert.Equal(record.MaterialBefore - record.MaterialCost,
                 session.Items.Where(i => i.Entry == Material).Sum(i => (long)i.Stack));
         }
@@ -318,12 +340,5 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
             SqliteConnection.ClearAllPools();
             try { Directory.Delete(crashDir, true); } catch (IOException) { }
         }
-    }
-
-    private static string RepoRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "Ro3Emu.slnx"))) return dir.FullName;
-        throw new DirectoryNotFoundException("repo root");
     }
 }

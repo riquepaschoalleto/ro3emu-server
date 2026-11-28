@@ -66,6 +66,24 @@ public sealed class ServerOptions
     /// keeps it; an operator who wants the RO1 feel turns it on.</summary>
     public bool Ro1MonsterHp { get; set; }
 
+    /// <summary>A pet in the active setup plan walks beside its owner as a type-7 world unit (PetFollowerService). Off by
+    /// default: the client shows a deployed pet only in its guardian skill (LC_Scene_Sync._useInSkill, petConfigId, a local
+    /// model effect), and its only follower, PendantType.PetFollow, has no PendantConfig row while LC_PetHelper.IsFollowPet
+    /// returns false. The projection is (inferred), kept for an operator who wants the pet visible.</summary>
+    public bool PetWorldFollower { get; set; }
+
+    /// <summary>An optional night look (NightCycleService, docs/systems/night-cycle.md): each player's client draws a dark
+    /// layer over the world by the PC clock (dusk 17-19, night 19-05, dawn 05-06), in towns and fields only. Off by default:
+    /// the original game has no day and night (MapConfig _iWeather is 0 on every map and the client has no weather, sky or
+    /// time-of-day module), so this is the emulator's own addition for an operator who wants it.</summary>
+    public bool NightCycle { get; set; }
+
+    /// <summary>Show overhead guild names and emblems on every map (Ro3Emu.ClientHooks.GuildOverhead, #517). Off by
+    /// default: the original client shows them only on the three maps whose MapConfig._iShowNamePara enables ShowGuildName
+    /// and ShowGuildIcon (plus escort carts). When on, the server sends "guildoverhead on" (message 77012) on login so the
+    /// client hook lifts the per-map limit everywhere.</summary>
+    public bool GuildOverheadAllMaps { get; set; }
+
     /// <summary>Game-message JSON log (data/logs/traffic-*.jsonl): "off", "on" or a comma-separated account list.
     /// Formatting and writes run off the game loop; keep it off for load tests and production.</summary>
     public string TrafficLog { get; set; } = "off";
@@ -92,6 +110,12 @@ public sealed class ServerOptions
     /// the others, "log" counts them and lets them through (CheatMonitor), "off" skips the check.
     /// </summary>
     public string TravelCheck { get; set; } = "enforce";
+
+    /// <summary>
+    /// Debugging only: holds every game gate frame sent to a client this long before it goes out (PhonestChannel.SendDelay),
+    /// in order, so a local client plays as at that ping (a round trip of about this much). 0 (default) sends at once.
+    /// </summary>
+    public int DebugSendDelayMs { get; set; }
 
     /// <summary>Anti-cheat limits and the web panel's suspicious-activity thresholds (CheatMonitor, docs/systems/anticheat.md).</summary>
     public AntiCheatOptions AntiCheat { get; set; } = new();
@@ -154,6 +178,12 @@ public sealed class ServerOptions
     /// <summary>Database copies in DataDir/backups (DatabaseBackup).</summary>
     public BackupOptions Backup { get; set; } = new();
 
+    /// <summary>Run SQLite PRAGMA quick_check(5) on startup before opening the writer. Fails fast on a corrupt file.</summary>
+    public bool StartupIntegrityCheck { get; set; } = true;
+
+    /// <summary>When true (with StartupIntegrityCheck), run full PRAGMA integrity_check(5) instead of quick_check(5) at startup.</summary>
+    public bool StartupFullIntegrityCheck { get; set; }
+
     /// <summary>The web panel's update manager (Updates.UpdateManager, docs/guide/panel.md).</summary>
     public UpdateOptions Updates { get; set; } = new();
 
@@ -196,6 +226,9 @@ public sealed class ServerOptions
     /// </summary>
     public int GiftCodeAttemptsPerMinute { get; set; } = 10;
 
+    /// <summary>Chat voice messages (ChatService.Voice): clips the client hooks record, kept in memory for fetching.</summary>
+    public ChatVoiceOptions ChatVoice { get; set; } = new();
+
     /// <summary>Team voice relay proof of concept (Voice/, docs TBD). Off until a port is set.</summary>
     public VoiceOptions Voice { get; set; } = new();
 
@@ -203,11 +236,11 @@ public sealed class ServerOptions
     public string[] GuildBlockedWords { get; set; } = [];
 
     /// <summary>
-    /// "instant": a guild is Normal at once unless the founder ticks the create widget's responder toggle (this server's
-    /// shortcut). "responders": every guild is founded through GuildResponsePeopleLimit responders, as the original;
-    /// the toggle then only waives the founder's approval of each response.
+    /// "responders" (as the client says): a guild costs GuildCreateCostShow and is founded through GuildResponsePeopleLimit
+    /// responders within GuildResponseTimeLimit, or the founder gets the cost back by mail; the create widget's toggle only
+    /// waives the founder's approval of each response. "instant": a host's shortcut, a guild is free and Normal at once.
     /// </summary>
-    public string GuildFounding { get; set; } = "instant";
+    public string GuildFounding { get; set; } = "responders";
 
     /// <summary>
     /// Guild League registration's membership threshold. Unset: GuildSettingConfig GuildLeaguePeopleNum (40, read as the
@@ -221,6 +254,14 @@ public sealed class ServerOptions
     /// AVATAR_LOSE_CONNECTION_TIMEOUT_SECONDS; it must exceed the client's 20 s + 10 s budgets. 0 turns grace off.
     /// </summary>
     public int ReconnectGraceSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// Seconds a scene load (a map change, a line switch, entering the world) may take before the role must reconnect
+    /// (SceneService.ExpireLineLoad). The client names no deadline, so the value is (inferred). It was 30, which dropped
+    /// slower PCs on a busy realm: a live server running a fork saw 615 such timeouts in a day at 30 s and none in its
+    /// first 112 loads at 90 s. Each timeout is logged with its map and the deadline.
+    /// </summary>
+    public int SceneLoadTimeoutSeconds { get; set; } = 90;
 
     /// <summary>
     /// TEST AID, not original behaviour: Survivor Battle (match entry 2) starts with this many entrants in teams of
@@ -257,6 +298,14 @@ public sealed class ServerOptions
     /// original had no such knob.)
     /// </summary>
     public List<FieldExpRule> FieldExpRates { get; set; } = [];
+
+    /// <summary>
+    /// Kill EXP shared with the killer's party (Ro3Emu:PartyExpShare). On by default (owner, 27 Nov 2026), Split. The client
+    /// says nothing on how the original split a kill's EXP; its party tip only promises the TeamExpBuffNum bonus for
+    /// fighting together on one field map (Localization 24112-24116). `Enabled: false` gives a kill's EXP to the killer
+    /// alone. (inferred)
+    /// </summary>
+    public PartyExpShareOptions PartyExpShare { get; set; } = new();
 
     /// <summary>
     /// (inferred) Star Cores drop for roles with the Astral Level open (ParagonService.StarCoreDrops). The client data gives
@@ -314,6 +363,14 @@ public sealed class TestingOptions
     /// <summary>Reward allowances and attempt counters never run out: dungeon reward counts (Realm of the Gods, Phantom
     /// Realm), MVP daily reward counts, the Commendation Vault extra awards and Dodo's Request.</summary>
     public bool UnlimitedRewards { get; set; }
+
+    /// <summary>Load tests only: the database writer sleeps this long (0-1000 ms) before every commit, emulating a slow
+    /// disk such as a VPS one, so loop waits on the writer reproduce on a fast local disk. 0 is off.</summary>
+    public int WriterCommitDelayMs { get; set; }
+
+    /// <summary>Tests only: every reuse of a memoized stat sheet (CharacterStatsService.Stats) is compared with a fresh
+    /// build and a difference throws, so a state change the memo does not notice fails the test that makes it.</summary>
+    public bool VerifyStatsCache { get; set; }
 }
 
 /// <summary>
@@ -376,6 +433,12 @@ public sealed class ReceiptRetentionOptions
 
     /// <summary>Minutes between compaction runs (the first runs a few minutes after startup).</summary>
     public int IntervalMinutes { get; set; } = 60;
+
+    /// <summary>Age in days after which economy_entry rows are rolled into economy_daily_aggregate and pruned; 0 (default) keeps raw legs forever.</summary>
+    public int LedgerDays { get; set; }
+
+    /// <summary>Age in days after which mail/* receipt payloads are compacted once their replay keys are stored in mail_delivery_replay; 0 (default) keeps mail receipts whole.</summary>
+    public int MailDays { get; set; }
 }
 
 /// <summary>In-game bug reports: the menu's Feedback button and "/bug" in chat (FeedbackService).</summary>
@@ -485,12 +548,40 @@ public sealed class BackupOptions
 
     /// <summary>Hours between integrity checks of scheduled copies on a big database.</summary>
     public int BigDatabaseCheckHours { get; set; } = 24;
+
+    /// <summary>Maximum total size in megabytes of completed backups in DataDir/backups (0 = unlimited, default). Oldest copies past the newest two are pruned to stay within this cap.</summary>
+    public int MaxTotalMegabytes { get; set; }
 }
 
 /// <summary>
 /// Team voice relay (Talk/Listen/Mute in the party panel). The listener only opens when <see cref="Port"/> is set;
 /// an off relay still answers the 77015 ticket request with port 0 so the client's menu can disable itself cleanly.
 /// </summary>
+/// <summary>
+/// Ro3Emu:ChatVoice (Game.ChatService.Voice): chat voice messages. The client's IM SDK recorded, stored and played clips;
+/// here the hooks record and play and the server keeps each clip in memory, for the players it reached only, until it
+/// expires. Clip length comes from PublicParamConfig VoiceDurationLimit (30 s).
+/// </summary>
+public sealed class ChatVoiceOptions
+{
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>How long a clip can still be played.</summary>
+    public int ClipMinutes { get; set; } = 60;
+
+    /// <summary>All clips together; past it the oldest go first.</summary>
+    public int StoreMegabytes { get; set; } = 64;
+
+    /// <summary>Clips one account may have stored at once; past it its oldest go first.</summary>
+    public int AccountClips { get; set; } = 20;
+
+    /// <summary>Clips one player may send, "perSecond/burst".</summary>
+    public string Clips { get; set; } = "0.1/4";
+
+    /// <summary>Clip fetches one player may make, "perSecond/burst".</summary>
+    public string Fetches { get; set; } = "1/10";
+}
+
 public sealed class VoiceOptions
 {
     /// <summary>TCP port the voice gate listens on; 0 keeps the relay off.</summary>
@@ -641,6 +732,20 @@ public sealed class SpawnLimitRule
     public int Npc { get; set; }
     public int Max { get; set; }
 }
+
+/// <summary>
+/// <see cref="ServerOptions.PartyExpShare"/>: with <see cref="Enabled"/>, a kill's EXP pool (the Base EXP dropped times the
+/// party bonus) is shared with the killer's party members who are alive on the same map line (in a 40-member team, the
+/// killer's group of five). Each part then gets its recipient's own level gap, FieldExpRates rule and catch-up.
+/// </summary>
+public sealed class PartyExpShareOptions
+{
+    public bool Enabled { get; set; } = true;
+    public PartyExpShareMode Mode { get; set; } = PartyExpShareMode.Split;
+}
+
+/// <summary>Split: the EXP is divided evenly between the killer and the members. Full: every member gets the killer's EXP.</summary>
+public enum PartyExpShareMode { Split, Full }
 
 /// <summary>One <see cref="ServerOptions.FieldExpRates"/> rule: killers of base level <see cref="MinLevel"/> to
 /// <see cref="MaxLevel"/> get <see cref="Percent"/> percent of the EXP a field monster pays (100 leaves it as it is).</summary>
