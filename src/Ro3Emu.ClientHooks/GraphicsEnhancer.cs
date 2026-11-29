@@ -98,12 +98,8 @@ namespace Ro3Emu.ClientHooks
         private static bool _showBenchmarkModal;
         private static string _benchmarkReportSummary = "";
 
-        private delegate object SendMsg(object chIdx, object chId, object winType, object sendType, object text, object extra, object cd);
-        private static readonly SendMsg SendWrapper = SendChat;
         // Kept alive here: Lua holds pushed delegates only weakly through xLua's object pool.
         private static readonly Action NoDynamicQuality = () => { };
-        private static Obf_R.Obf_Ef _originalSend;
-        private static bool _chatHooked;
         private static float _autoBenchmarkTriggerTime = -1f;
 
         public static Preset CurrentPreset => _currentPreset;
@@ -241,9 +237,7 @@ namespace Ro3Emu.ClientHooks
         {
             _globalLua = global;
             _luaPatched = false;
-            _chatHooked = false; // a new LuaEnv needs the /gfx hook again
             if (_enabled) PatchLuaQualityOnce();
-            HookChat(global);
         }
 
         private static void PatchLuaQualityOnce()
@@ -300,38 +294,21 @@ namespace Ro3Emu.ClientHooks
             }
         }
 
-        private static void HookChat(Obf_R.Obf_ff global)
+        /// <summary>Local command dispatch through the shared PassChallenges chat hook. Never wraps SendMsg twice.</summary>
+        internal static bool TryHandleChat(string line)
         {
-            if (_chatHooked) return;
-            _chatHooked = true; // reset by Install, once per LuaEnv
+            var parts = (line ?? "").Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0 ||
+                !(parts[0].Equals("/gfx", StringComparison.OrdinalIgnoreCase) ||
+                  parts[0].Equals("/render", StringComparison.OrdinalIgnoreCase) ||
+                  parts[0].Equals("/graphics", StringComparison.OrdinalIgnoreCase))) return false;
+
             try
             {
-                var chat = global?.Obf_RuA<Obf_R.Obf_ff>("LC_ChatHelper");
-                _originalSend = chat?.Obf_RuA<Obf_R.Obf_Ef>("SendMsg");
-                if (_originalSend != null)
-                {
-                    chat.Obf_luA<string, SendMsg>("SendMsg", SendWrapper);
-                    Debug.Log("[Ro3Emu.Graphics] Chat commands /gfx, /render hooked");
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[Ro3Emu.Graphics] Chat hook warning: " + ex.Message);
-            }
-        }
-
-        private static object SendChat(object channelIndex, object channelId, object windowType, object sendType, object text, object extra, object checkCd)
-        {
-            var line = (text as string ?? "").Trim();
-            if (line.StartsWith("/gfx", StringComparison.OrdinalIgnoreCase) ||
-                line.StartsWith("/render", StringComparison.OrdinalIgnoreCase) ||
-                line.StartsWith("/graphics", StringComparison.OrdinalIgnoreCase))
-            {
-                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length == 1 || (parts.Length > 1 && parts[1].Equals("toggle", StringComparison.OrdinalIgnoreCase)))
                 {
                     CyclePreset();
-                    return null;
+                    return true;
                 }
 
                 string arg = parts[1].ToLowerInvariant();
@@ -346,11 +323,12 @@ namespace Ro3Emu.ClientHooks
                 {
                     ShowNotice("Usage: /gfx [off | vanilla | enhanced | cinematic | bench | perf | report]");
                 }
-                return null;
             }
-
-            var result = _originalSend?.Obf_HuA(channelIndex, channelId, windowType, sendType, text, extra, checkCd);
-            return result != null && result.Length > 0 ? result[0] : null;
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Ro3Emu.Graphics] Command failed: " + e);
+            }
+            return true;
         }
 
         private static void CheckInput()
