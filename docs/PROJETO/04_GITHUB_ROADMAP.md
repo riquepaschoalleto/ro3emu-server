@@ -79,3 +79,9 @@ Decisão do usuário **após** testes suficientes de combate e funcionalidade do
 - Iniciador atualizado para aceitar a nova branch, verificar ancestral upstream e copiar DB/WAL/SHM do TESTE com os processos parados. SDK exigido: .NET 11.0.100. Não alterar main, dev/ro3-stabilization, cliente ou banco principal.
 - A validação de compilação, migração, painel e funcionamento in-game permanece pendente no Windows. Não promover a integração antes dos testes.
 - Próxima melhoria autorizada pelo usuário, somente depois da atualização local: integrar os presets existentes do GraphicsEnhancer (#717) ao menu de opções gráficas in-game, mantendo F10 e /gfx, salvamento local e comportamento real do cliente. Conforme documentação upstream, desligar o enhancer não restaura imediatamente todos os valores já modificados; não prometer aplicação/reversão instantânea sem validação. Nenhuma mudança gráfica própria nesta integração.
+
+### Complemento upstream #734 — 29/11/2026
+
+- Fonte oficial: `831eda2402ad6d842665e4a58915d98aaf9f0f2a` (PR #734); dois commits e sete arquivos adicionais desde #732, relativos ao fortalecimento, refinamento, ressonância, poder e planos de armas de duas mãos.
+- [PR #5](https://github.com/riquepaschoalleto/ro3emu-server/pull/5) mesclada sem conflitos em `integration/upstream-732-20261129`, merge `e6095facea63c723bb79da4d810ff11c974cd834`. Mantido o nome da branch para não exigir nova troca local.
+- Iniciador verifica agora o ancestral #734. Validação Windows, migração, combate e testes do painel pendentes; menu gráfico próprio segue autorizado somente após atualização local.
