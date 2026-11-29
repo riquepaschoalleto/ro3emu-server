@@ -81,7 +81,12 @@ namespace Ro3Emu.ClientHooks
             {
                 var chat = global.Obf_RuA<Obf_R.Obf_ff>("LC_ChatHelper");
                 _originalSend = chat?.Obf_RuA<Obf_R.Obf_Ef>("SendMsg");
-                if (_originalSend != null) chat.Obf_luA<string, SendMsg>("SendMsg", SendWrapper);
+                if (_originalSend != null)
+                {
+                    chat.Obf_luA<string, SendMsg>("SendMsg", SendWrapper);
+                    Debug.Log("[Ro3Emu.Graphics] Chat commands /gfx, /render, /graphics hooked (shared /pass dispatch)");
+                }
+                else Debug.LogWarning("[Ro3Emu.Graphics] Chat commands unavailable: LC_ChatHelper.SendMsg missing");
                 // The season switch at login (GameLogic) reloads every config through ReLoadAllCfg, without our rows.
                 var dbClass = global.Obf_RuA<Obf_R.Obf_ff>("Lua_DBManager");
                 _originalReload = dbClass?.Obf_RuA<Obf_R.Obf_Ef>("ReLoadAllCfg");
@@ -187,6 +192,7 @@ namespace Ro3Emu.ClientHooks
             object extra, object checkCd)
         {
             var line = (text as string ?? "").Trim();
+            if (GraphicsEnhancer.TryHandleChat(line)) return null; // local command, never sent to the server
             if (line.Equals("/pass", StringComparison.OrdinalIgnoreCase) || line.StartsWith("/pass ", StringComparison.OrdinalIgnoreCase))
             {
                 Request();
