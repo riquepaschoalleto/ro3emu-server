@@ -71,3 +71,11 @@ Decisão do usuário **após** testes suficientes de combate e funcionalidade do
 - Os 12 arquivos próprios persistem: documentação, inicialização TESTE, locale PT-BR e preferências. `app.js` e `index.html` oficiais são idênticos aos da base #358, portanto seus ajustes locais não substituem alterações novas nesses arquivos.
 - Atualizar documentação e script para SDK .NET 11 e banco SQLite schema 5 apenas no TESTE.
 - **Portão obrigatório:** CI/build, teste do painel, tradução e troca de tema, login/contas, regressão in-game, migração e retorno com backup. Sem evidência não mesclar na branch estável; conteúdo próprio continua fora de escopo.
+
+## Integração upstream #732 — 29/11/2026
+
+- Fonte oficial: `cf7fc690d6741adab24bec395d9ac7b841292f87`, PR #732; 177 commits novos em relação ao ancestral #642.
+- Branch isolada: `integration/upstream-732-20261129`, criada a partir de `174831463bdc6fdcb2f9915b1473c44a6a16fba2`; [PR #4](https://github.com/riquepaschoalleto/ro3emu-server/pull/4) mesclada sem conflitos, merge `816d935cc84d2979f68cec5dfb747e85e17a74dc`.
+- Iniciador atualizado para aceitar a nova branch, verificar ancestral upstream e copiar DB/WAL/SHM do TESTE com os processos parados. SDK exigido: .NET 11.0.100. Não alterar main, dev/ro3-stabilization, cliente ou banco principal.
+- A validação de compilação, migração, painel e funcionamento in-game permanece pendente no Windows. Não promover a integração antes dos testes.
+- Próxima melhoria autorizada pelo usuário, somente depois da atualização local: integrar os presets existentes do GraphicsEnhancer (#717) ao menu de opções gráficas in-game, mantendo F10 e /gfx, salvamento local e comportamento real do cliente. Conforme documentação upstream, desligar o enhancer não restaura imediatamente todos os valores já modificados; não prometer aplicação/reversão instantânea sem validação. Nenhuma mudança gráfica própria nesta integração.
