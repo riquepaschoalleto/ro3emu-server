@@ -4,7 +4,7 @@
 param(
     [string]$BaseDir = 'D:\PROJETOS\RO3',
     [string]$ContaGM,
-    [ValidateSet('dev/ro3-stabilization', 'integration/upstream-642-20261128')]
+    [ValidateSet('dev/ro3-stabilization', 'integration/upstream-642-20261128', 'integration/upstream-732-20261129')]
     [string]$Branch = 'dev/ro3-stabilization'
 )
 $ErrorActionPreference = 'Stop'
@@ -64,15 +64,16 @@ if ($LASTEXITCODE -eq 0) {
 VerifyExit 'git switch'
 & git -C $repo merge --ff-only "origin/$Branch"
 VerifyExit 'git merge --ff-only'
-& git -C $repo merge-base --is-ancestor 'd3dd975413458e0758946e2dc9b0a3c960a9c2bc' HEAD
+$upstream = if ($Branch -eq 'integration/upstream-732-20261129') { 'cf7fc690d6741adab24bec395d9ac7b841292f87' } else { 'd3dd975413458e0758946e2dc9b0a3c960a9c2bc' }
+& git -C $repo merge-base --is-ancestor $upstream HEAD
 VerifyExit 'Confirmacao do upstream sincronizado'
 
 $db = Join-Path $dados 'data\ro3emu.db'
 if (Test-Path -LiteralPath $db -PathType Leaf) {
-    # A migracao do schema 5 nao e reversivel pela versao antiga.
+    # Preservar o banco antes de qualquer migracao upstream.
     # Preservar o conjunto SQLite, inclusive WAL/SHM quando existirem, com o servidor parado.
     $backupDir = Join-Path $dados 'backups-before-upstream'
-    $backup = Join-Path $backupDir ("before-642-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $backup = Join-Path $backupDir ("before-{0}-{1}" -f ($Branch -replace '/', '-'), (Get-Date -Format 'yyyyMMdd-HHmmss'))
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
     foreach ($name in @('ro3emu.db', 'ro3emu.db-wal', 'ro3emu.db-shm')) {
         $from = Join-Path (Split-Path -Parent $db) $name
