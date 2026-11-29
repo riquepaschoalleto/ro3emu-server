@@ -15,7 +15,7 @@ namespace Ro3Emu.Server.Game;
 /// <see cref="Season"/>, <see cref="Activities"/>, <see cref="Instances"/>, <see cref="Social"/>,
 /// <see cref="WorldState"/>) or in service-owned <see cref="SessionSlot{T}"/> slots.
 /// </summary>
-public sealed class GameSession(PhonestChannel channel, TrafficLog traffic, TimeProvider? clock = null)
+public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimeProvider? clock = null)
 {
     private object?[] _slots = [];
 
@@ -50,7 +50,14 @@ public sealed class GameSession(PhonestChannel channel, TrafficLog traffic, Time
 
     /// <summary>The current game transport. A silent reconnect (ReconnectService) swaps it on the loop; frames and
     /// closes of a swapped-out channel are ignored by the gate.</summary>
-    public PhonestChannel Channel { get; internal set; } = channel;
+    public IGameChannel Channel { get; internal set; } = channel;
+
+    /// <summary>False on a channel with no client behind it: the session is shown to players, but nothing is serialized or
+    /// sent to it. Sessions built without a channel (offline tools) keep the old behavior.</summary>
+    internal bool ReceivesMessages => Channel is not { AcceptsOutbound: false };
+
+    /// <summary>An in-process player (Ro3Emu:SoloWorld:Bots): shown like any player, never persisted after its creation.</summary>
+    internal bool IsBot => Channel is Bots.BotChannel;
 
     /// <summary>The socket dropped and the role waits in its reconnect grace.</summary>
     internal bool TransportLost { get; set; }
@@ -230,8 +237,27 @@ public sealed class GameSession(PhonestChannel channel, TrafficLog traffic, Time
     /// <summary>The skill a GM panel cast (GmCastSkill / GmTargetCastSkill) may use unlearned, only while it is admitted.</summary>
     internal int GmCastSkill { get; set; }
 
-    /// <summary>Between sending 70010 and the client's 30005: walks still refer to the old map and are dropped.</summary>
-    public bool SceneLoading { get; set; }
+    /// <summary>Between sending 70010 and the client's 30005: walks still refer to the old map and are dropped. Starting
+    /// it also holds the player's own attribute changes until its new EntitySelf (<see cref="WorldSessionState.SelfPending"/>).</summary>
+    public bool SceneLoading
+    {
+        get => _sceneLoading;
+        set
+        {
+            _sceneLoading = value;
+            if (value) WorldState.SelfPending = true;
+        }
+    }
+
+    private bool _sceneLoading;
+
+    /// <summary>
+    /// Whether a message to this player must wait for its EntitySelf: its own 31048 attribute change while it loads a scene.
+    /// The client creates the player's unit from EntitySelf, which carries the current state; a 31048 for it before then
+    /// lands in no unit (LC_Scene_Sync._propertySync skips it, LC_HeadInfoManager caches it and may lay it over the fresh
+    /// unit later), so the server leaves it out.
+    /// </summary>
+    internal bool HoldsOwn(uint msgId) => msgId == CharacterService.AoiAttrChange && WorldState.SelfPending;
 
     /// <summary>The distance the walk check still lets this client report (SceneService.AcceptWalkAsync).</summary>
     internal WalkAllowance WalkAllowance { get; } = new();
@@ -367,7 +393,7 @@ public sealed class GameSession(PhonestChannel channel, TrafficLog traffic, Time
         });
     }
 
-    private bool CanPresent() => Owners?.AllowsPresentation(this) != false
+    private bool CanPresent() => ReceivesMessages && Owners?.AllowsPresentation(this) != false
         && (Owners?.Current?.CanPresent(this) ?? true);
 
     public Task SendGameAsync(uint msgId, IMessage body)
@@ -382,6 +408,7 @@ public sealed class GameSession(PhonestChannel channel, TrafficLog traffic, Time
     public Task SendPreparedAsync(PreparedMessage prepared)
     {
         if (!CanPresent()) return Task.CompletedTask;
+        prepared.Serialize(); // fixed before a deferred send, so later changes to the source never reach this client
         if (Owners?.Current?.Notices is { } notices)
         {
             DeferPrepared(notices, prepared);
@@ -424,6 +451,7 @@ public sealed class GameSession(PhonestChannel channel, TrafficLog traffic, Time
     /// <summary>Creates the client-side entity ("ClientAccount" before role select, "ClientAvatar" after).</summary>
     public Task CreateChannelEntityAsync(string type, string entityId, long channelId, byte[]? reconnectInfo = null)
     {
+        if (!ReceivesMessages) return Task.CompletedTask;
         var info = new ChannelEntityInfo
         {
             Type = ByteString.CopyFromUtf8(type),

@@ -24,6 +24,7 @@ public sealed partial class CombatEffectsService
     private const uint AoiAttrChange = CombatService.AoiAttrChange;
     private const uint EntityBaseChange = CombatService.EntityBaseChange;
     private const int DisplayGfx = CombatService.DisplayGfx;
+    private const int DisplayWarningRange = SkillCastingService.DisplayWarningRange;
     private const int DefaultHitEffect = CombatService.DefaultHitEffect;
     private const int DemonRace = CombatService.DemonRace;
     private const int UndeadElement = CombatService.UndeadElement;
@@ -95,12 +96,14 @@ public sealed partial class CombatEffectsService
     private AsyncHook<GameSession, ActiveSkillCast, IReadOnlyList<MonsterUnit>, SkillHitInfo> CastResolved => _combat.CastResolved;
     private Func<GameSession, JsonElement, int, JsonElement>? TargetCountRow => _combat.TargetCountRow;
     private Func<GameSession, GameSession, int, bool>? SkillBuffAllowed => _combat.SkillBuffAllowed;
+    private Func<GameSession, GameSession, int, long, bool>? ResonanceBuffAllowed => _combat.ResonanceBuffAllowed;
     private OrderedHook<Func<GameSession, MonsterUnit, JsonElement, DamageHitResult, long, long>> DamageAdjusters => _combat.DamageAdjusters;
     private OrderedHook<Func<GameSession, MonsterUnit, JsonElement, long, long>> ExtraHitDamage => _combat.ExtraHitDamage;
     private AsyncHook<GameSession, MonsterUnit, JsonElement, long> DealtAsync => _combat.DealtAsync;
     private AsyncHook<GameSession, MonsterUnit, long> MonsterDamageApplied => _combat.MonsterDamageApplied;
     private OrderedHook<Func<GameSession, long, long>> ExtraHeal => _combat.ExtraHeal;
     private SyncHook<GameSession, long> Healed => _combat.Healed;
+    private SyncHook<GameSession, GameSession, long> HealedRecipient => _combat.HealedRecipient;
     private AsyncHook<GameSession, long> HealedAsync => _combat.HealedAsync;
     private AsyncHook<MonsterUnit, BossSkill, Vec3, Vec3, float> BossAreaLanded => _combat.BossAreaLanded;
     private Func<GameSession, int, Vec3?, Task>? MountFlightSwitch => _combat.MountFlightSwitch;

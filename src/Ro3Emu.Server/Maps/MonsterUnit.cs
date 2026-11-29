@@ -105,8 +105,16 @@ public class MonsterUnit : WorldUnit
     public TowerPetUnit? PetTarget { get; set; }
     public long NextSwingMs { get; set; }
     public long NextChaseMs { get; set; }
+    /// <summary>When its target hid (MonsterService.HoldForHidden), 0 while it is seen.</summary>
+    public long HiddenSinceMs { get; set; }
     /// <summary>When this monster may search a way around an obstacle again: a straight walk failed, and the search is not free.</summary>
     public long NextPathMs { get; set; }
+    /// <summary>The walk under way is a leg round an obstacle (MonsterService.WalkAround): the chase lets it end before it
+    /// tries the straight line again.</summary>
+    public bool Detouring { get; set; }
+    /// <summary>The legs of the way round still to walk after the current one, and where the target stood when it was found.</summary>
+    public Queue<(float X, float Z)>? Detour { get; set; }
+    public (float X, float Z) DetourGoal { get; set; }
     public bool Returning { get; set; }
     /// <summary>Back home it keeps its damage instead of healing to full (the siege castle, TerritoryWarsService.SiegeObjects).</summary>
     public bool KeepsDamage { get; set; }

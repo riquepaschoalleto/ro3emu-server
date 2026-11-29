@@ -268,7 +268,9 @@ public sealed class RoleStore(AccountStore accounts)
     public void SaveTimedActivity(long id, byte[] state, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "timed_activity", state, transaction);
 
     public byte[]? LoadWildAfk(long id) => LoadBlob(id, "wild_afk");
-    public void SaveWildAfk(long id, byte[] state) => SaveBlob(id, "wild_afk", state);
+    /// <summary>A wild AFK barrier: always written, as <see cref="SaveSettings"/>. A lazy write of the part may be queued or in
+    /// flight, and the snapshot the unchanged-save checks compare against cannot see it.</summary>
+    public void SaveWildAfk(long id, byte[] state) => SaveBlob(id, "wild_afk", state, force: true);
 
     public void SaveDaily(long id, byte[] daily) => SaveBlob(id, "daily", daily);
 
@@ -432,6 +434,9 @@ public sealed class RoleStore(AccountStore accounts)
     public void SaveMounts(long id, byte[] state, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "mounts", state, transaction);
     public byte[]? LoadWardrobe(long id) => LoadBlob(id, "wardrobe");
     public Task<byte[]?> LoadWardrobeAsync(long id) => _accounts.ReadAsync<byte[]?>(new RoleProjectionRead(RoleProjectionKind.Wardrobe, id: id));
+    /// <summary>The worn items (grid above 0) of a role, offline roles too, by grid and ItemConfig id.</summary>
+    public Task<List<(int Grid, long Entry)>> LoadWornGearAsync(long id) =>
+        _accounts.ReadAsync<List<(int Grid, long Entry)>>(new RoleProjectionRead(RoleProjectionKind.WornGear, id: id));
     public void SaveWardrobe(long id, byte[] state, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "wardrobe", state, transaction);
     public byte[]? LoadTotems(long id) => LoadBlob(id, "totems");
     public byte[]? LoadTotemRefineEpoch(long id) => LoadBlob(id, "totem_refine_epoch");
@@ -535,8 +540,9 @@ public sealed class RoleStore(AccountStore accounts)
 
     private void SaveBlob(long id, string column, byte[] value, RoleItemPlanBuilder? transaction = null, bool force = false)
     {
-        // During the role's selection its default blobs are staged and committed together at the end.
-        if (transaction == null && !force && _accounts.TryStage(id, column, value,
+        // During the role's selection its default blobs are staged and committed together at the end. A forced barrier is
+        // staged too: no lazy write of the part can exist before the login finishes.
+        if (transaction == null && _accounts.TryStage(id, column, value,
             () => _accounts.Snapshots.Unchanged(id, column, value) || _accounts.Snapshots.PersistedEqual(id, column, value)))
             return;
         // A login's Load/normalize often saves back exactly what its snapshot read: nothing to write.

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Google.Protobuf;
+using Microsoft.Extensions.Options;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
@@ -45,7 +46,7 @@ public sealed partial class CombatService : IGameTicker
     public const uint ReviveInfo = 30112;
 
     private const int AttrStatus = 2701;
-    private const long FightBit = 1L << 15;           // eObjectStateBattling (16)
+    internal const long FightBit = 1L << 15;           // eObjectStateBattling (16)
     private const long CutSceneProtectionMs = 120_000;
     private const long AttackOutOfReachMs = 3000; // (inferred) a loop on a target it cannot reach ends instead of waiting for ever
     private const long OutOfCombatMs = 10000;          // PublicParamConfig.OutOfCombatTime
@@ -63,6 +64,7 @@ public sealed partial class CombatService : IGameTicker
     private readonly GameData _data;
     private readonly GameLoop _loop;
     private readonly ILogger<CombatService> _log;
+    private readonly ServerOptions _options;
     /// <summary>The combat dice (hit, damage float, crit, effect procs). Tests whose subject is not chance swap in
     /// fixed rolls, so a prepared lethal basic attack cannot randomly miss (the "first swing missed" flaky class).</summary>
     internal CombatRolls Rolls { get; set; } = new();
@@ -191,6 +193,7 @@ public sealed partial class CombatService : IGameTicker
     internal Task EnergyReleaseAsync(GameSession s, ActiveSkillCast action) => Casting.EnergyReleaseAsync(s, action);
     internal Task HighEnergyTakeOffAsync(GameSession s, ActiveSkillCast action) => Casting.HighEnergyTakeOffAsync(s, action);
     internal bool ReturnsToShadow(GameSession s, JsonElement row) => Casting.ReturnsToShadow(s, row);
+    internal Vec3? ShadowAt(GameSession s) => Casting.ShadowAt(s);
     internal void LeaveShadow(GameSession s, ActiveSkillCast action) => Casting.LeaveShadow(s, action);
     internal Task ReturnToShadowAsync(GameSession s, ActiveSkillCast action) => Casting.ReturnToShadowAsync(s, action);
     internal int SkillMs(GameSession s, JsonElement row) => Casting.SkillMs(s, row);
@@ -450,6 +453,8 @@ public sealed partial class CombatService : IGameTicker
 
     /// <summary>Effective self-skill healing for authoritative dungeon statistics (MG_Common.RoleStatisticsInfo).</summary>
     public SyncHook<GameSession, long> Healed { get; } = new("Combat.Healed");
+    /// <summary>The same effective healing with the player healed: healer, recipient, amount (MvpService: Healing Volume).</summary>
+    internal SyncHook<GameSession, GameSession, long> HealedRecipient { get; } = new("Combat.HealedRecipient");
 
     // Totem passives need the row and final target before the existing post-hit event loses that context.
     public AsyncHook<GameSession, JsonElement> CastLanded { get; } = new("Combat.CastLanded");
@@ -461,6 +466,10 @@ public sealed partial class CombatService : IGameTicker
     internal Func<GameSession, JsonElement, int, JsonElement>? TargetCountRow { get; set; }
     /// <summary>May the caster's skill put this _kBuff1 buff on the recipient (TalentProcs: talent-gated buffs).</summary>
     internal Func<GameSession, GameSession, int, bool>? SkillBuffAllowed { get; set; }
+    /// <summary>A held resonance row's gate on a skill's buff (ResonancePassives: Psalm's shield cooldown).</summary>
+    internal Func<GameSession, GameSession, int, long, bool>? ResonanceBuffAllowed { get; set; } // caster, recipient, buff, cast id
+    /// <summary>A held resonance row's Crit Chance on a skill row, no tuple carrying it (ResonancePassives: Melody Burst).</summary>
+    internal Func<GameSession, JsonElement, double>? ResonanceCritChance { get; set; }
     public OrderedHook<Func<GameSession, MonsterUnit, JsonElement, DamageHitResult, long, long>> DamageAdjusters { get; } = new("Combat.DamageAdjusters");
     public OrderedHook<Func<GameSession, MonsterUnit, JsonElement, long, long>> ExtraHitDamage { get; } = new("Combat.ExtraHitDamage");
     public AsyncHook<GameSession, MonsterUnit, JsonElement, long> DealtAsync { get; } = new("Combat.DealtAsync");
@@ -501,8 +510,10 @@ public sealed partial class CombatService : IGameTicker
     public Func<GameSession, GameSession, JsonElement, Task<bool>>? ReviveItemSkill { get; set; }
 
     public CombatService(World world, MonsterService monsters, CharacterService character, SkillService skills, SceneService scene, BuffService buffs,
-        WorldData worldData, SessionRegistry sessions, GameData data, GameLoop loop, ILogger<CombatService> log)
+        WorldData worldData, SessionRegistry sessions, GameData data, GameLoop loop, ILogger<CombatService> log,
+        IOptions<ServerOptions> options)
     {
+        this._options = options.Value;
         this._world = world;
         this._monsters = monsters;
         this._character = character;
@@ -518,6 +529,7 @@ public sealed partial class CombatService : IGameTicker
         _buffs.UnitChanged.Subscribe(PublishMonsterAttributesAsync);
         _monsters.Forbidden = _buffs.UnitForbidden;
         _monsters.TargetVisible = (m, p) => !Stealthed(p) && !Airborne(p) && _buffs.CanSeePosition(m, p.Position);
+        _monsters.TargetHidden = Stealthed;
         monsters.Attack = MonsterAttackAsync;
         buffs.ImmuneDeathDeclined = PlayerDiesAsync;
         scene.Leaving.Subscribe(ClearSkillsAsync, order: SceneService.LeaveOrderCombat);
@@ -531,6 +543,7 @@ public sealed partial class CombatService : IGameTicker
         character.ProgressHandlers.Subscribe(buffs.ReconcileEnergyAsync);
         CastResolved.Subscribe(AutoCounterOnCastAsync, order: GuardianHookOrder);
         CastResolved.Subscribe(ShieldBlockOnCastAsync, order: GuardianHookOrder);
+        CastResolved.Subscribe(KingsGraceOnCastAsync, order: GuardianHookOrder);
         TakenAsync.Subscribe((_, p, damage) => damage > 0 ? ShieldBlockStruckAsync(p) : Task.CompletedTask); // monster skills too
     }
 
@@ -693,7 +706,7 @@ public sealed partial class CombatService : IGameTicker
 
     /// <summary>One protected HP transition for monster and event hits; reserve lethal state before publication.</summary>
     internal async Task<(long Damage, long Hp, long Effective, long ShieldDamage)?> CommitPlayerDamageAsync(GameSession target, long damage, JsonElement? row,
-        Func<bool>? valid = null, int sourceElement = 1, bool directHit = false)
+        Func<bool>? valid = null, int sourceElement = 1, bool directHit = false, bool shared = false)
     {
         var targetRole = target.Role;
         using var held = await CharacterService.Lock(target);
@@ -702,7 +715,7 @@ public sealed partial class CombatService : IGameTicker
         // Owner's decision 2.11, deliberately past 1:1 (the client has no such rule): no damage during a cutscene, at most 120 s.
         if (damage > 0 && target.Activities.InCutScene && target.Activities.CutSceneSinceMs > 0 && Now - target.Activities.CutSceneSinceMs <= CutSceneProtectionMs) damage = 0;
         if (damage > 0) foreach (var adjust in PlayerDamageAdjusters.Handlers) damage = adjust(target, row, directHit, damage);
-        damage = ShareDevotedDamage(target, damage);
+        if (!shared) damage = ShareDevotedDamage(target, damage); // a share a guardian takes is not passed on again
         // A missed/fully absorbed hit must not spend a finite Safety Wall charge.
         // GmUnlimit's invincibility (inferred): the hit lands as 0, like a Safety Wall.
         if (damage > 0 && ((target.GmCombat & GmCombatSwitches.Unlimited) != 0 || _buffs.HasForbidden(target, ForbiddenState.Damage)
@@ -720,7 +733,8 @@ public sealed partial class CombatService : IGameTicker
         long floor = PetCombat.GuardianHpFloor(target, before);
         if (floor > 0) damage = Math.Min(damage, Math.Max(0, before - floor));
         long hp = Math.Max(0, before - damage);
-        if (hp == 0 && await _buffs.TryPreventLethalAsync(target)) hp = _character.Stats(target)[2000];
+        bool prevented = hp == 0 && await _buffs.TryPreventLethalAsync(target);
+        if (prevented) hp = _character.Stats(target)[2000];
         if (!ReferenceEquals(target.Role, targetRole) || target.SceneLoading || valid?.Invoke() == false) return null;
         target.CurrentHp = hp;
         if (hp == 0)
@@ -732,6 +746,7 @@ public sealed partial class CombatService : IGameTicker
                 _deathPublications.Add(target);
             }
         }
+        if (hp > 0 && !prevented) KingsGraceTook(target, Math.Max(0, before - hp));
         return (damage, hp, Math.Max(0, before - hp), shieldDamage);
     }
 
@@ -968,10 +983,10 @@ public sealed partial class CombatService : IGameTicker
     /// monster hit (shields, lethal prevention), the HP publication and, when lethal, the ordinary death. Returns the
     /// HP actually lost.
     /// </summary>
-    public async Task<long> EnvironmentDamageAsync(GameSession p, long damage, Func<bool>? valid = null)
+    public async Task<long> EnvironmentDamageAsync(GameSession p, long damage, Func<bool>? valid = null, bool shared = false)
     {
         if (damage <= 0 || p.Role == null) return 0;
-        var committed = await CommitPlayerDamageAsync(p, damage, null, valid);
+        var committed = await CommitPlayerDamageAsync(p, damage, null, valid, shared: shared);
         if (committed == null) return 0;
         var (_, hp, effective, _) = committed.Value;
         try
@@ -1173,7 +1188,8 @@ public sealed partial class CombatService : IGameTicker
                     gaveUp = now - a.OutOfReachSinceMs > AttackOutOfReachMs;
                 }
                 else a.OutOfReachSinceMs = 0;
-                if (gaveUp || s.SceneLoading || !CanHitMonster(s, a.Target) || MonsterService.Distance(a.Target, s) > 30)
+                // A sleeping bot (Game/Bots) fights on for nobody: its attack ends with its map.
+                if (gaveUp || s.SceneLoading || !CanHitMonster(s, a.Target) || MonsterService.Distance(a.Target, s) > 30 || Bots.BotBrain.Sleeps(s))
                 {
                     s.Attack = null;
                     if (s.SkillCast?.Request.SkillId == a.SkillId)
@@ -1228,8 +1244,9 @@ public sealed partial class CombatService : IGameTicker
     /// HP/SP regeneration every 5 s, in combat too: FinalReHp = ReHP + MaxHP × per_rehp (117/118, inferred formula).
     /// AttributeConfig 117/118, the panel's HP/SP Recovery, read "Recovers ${1} MP every @{1} sec." with no condition; the
     /// out-of-combat recovery is its own pair, 120/121 rest_rehp/rest_resp, "... while out of combat", not implemented here.
+    /// A player meditating out of combat recovers ServerOptions.MeditationRecoveryPercent of it (100, the original, by default).
     /// </summary>
-    private async Task RegenAsync(GameSession s)
+    internal async Task RegenAsync(GameSession s)
     {
         if (s.Role == null || s.Progress == null) return;
         using var held = await CharacterService.Lock(s);
@@ -1241,15 +1258,28 @@ public sealed partial class CombatService : IGameTicker
         long rehp = st[107] + st[101] * st.Data.GetValueOrDefault(1071) / 10000;
         // 243 temporary_per_magicrecover: Meditatio "MP Recovery Speed", as 1081 per_resp beside it.
         long resp = st[108] + st[102] * (st.Data.GetValueOrDefault(1081) + st.Data.GetValueOrDefault(243)) / 10000;
-        await _character.SetHpSpAsync(s, st[2000] + Math.Max(1, rehp), st[2001] + Math.Max(1, resp));
+        int percent = MeditationPercent(s);
+        await _character.SetHpSpAsync(s, st[2000] + Math.Max(1, rehp * percent / 100), st[2001] + Math.Max(1, resp * percent / 100));
     }
+
+    /// <summary>
+    /// The share of a tick a player recovers: ServerOptions.MeditationRecoveryPercent while it plays Meditate (PerformanceConfig
+    /// 10001, "Meditate on the spot to recover.") out of combat, else 100. The client gives meditation no recovery of its
+    /// own; a faster one is a server choice (#633), off by default. Meditate cannot start in combat and ends once its player
+    /// fights (EmojiService.Validate, Tick), the FightBit check only covers the tick before that end.
+    /// </summary>
+    private int MeditationPercent(GameSession s) =>
+        (s.StatusBits & FightBit) == 0
+            && s.Social.Emote is { State: ObjectState.EObjectStateSmemojiPlay, EmojiId: EmojiService.Meditate }
+            ? _options.MeditationRecoveryPercent : 100;
 
     internal async Task ToPlayerAndViewersAsync(GameSession p, uint msgId, IMessage body)
     {
         var viewers = _world.Viewers(p);
-        if (viewers.Count == 0) { await p.SendGameAsync(msgId, body); return; }
+        bool own = !p.HoldsOwn(msgId);
+        if (viewers.Count == 0) { if (own) await p.SendGameAsync(msgId, body); return; }
         var prepared = new PreparedMessage(msgId, body);
-        await p.SendPreparedAsync(prepared);
+        if (own) await p.SendPreparedAsync(prepared);
         foreach (var viewer in viewers) await viewer.SendPreparedAsync(prepared);
     }
 }

@@ -202,11 +202,11 @@ public sealed class ReconnectService
         _ = Task.Run(() => CloseAsync(channel, reason));
     }
 
-    private async Task CloseAsync(PhonestChannel channel, int reason)
+    private async Task CloseAsync(IGameChannel channel, int reason)
     {
         try
         {
-            await channel.SendAsync(GameGateServer.DisconnectClient, new DisconnectClientInfo { Reason = reason });
+            if (channel.AcceptsOutbound) await channel.SendAsync(GameGateServer.DisconnectClient, new DisconnectClientInfo { Reason = reason });
             await channel.DisposeAsync();
         }
         catch (Exception e) { _log.LogDebug("Closing {Remote} failed: {Error}", channel.Remote, e.Message); }
@@ -332,6 +332,7 @@ public sealed class ReconnectService
         session.TransportLost = false;
         // The client destroyed every unit: what it was sent no longer counts (spec §4.4).
         session.Profile.SentPropertyIds.Clear();
+        session.WorldState.SelfPending = true; // and its own unit: its 31048 waits for the resync's EntitySelf
         ticket.Auth = RandomNumberGenerator.GetBytes(16);
         if (oldOpen) _ = Task.Run(() => CloseAsync(old, ReasonBeReconnected)); // half-open: the old socket never closed
         ticket.ResyncPending = true;
@@ -407,7 +408,7 @@ public sealed class ReconnectService
         {
             if (ReferenceEquals(session.Channel, channel))
             {
-                if (reset) channel.AbortReset();
+                if (reset && channel is PhonestChannel socket) socket.AbortReset();
                 else channel.Abort();
             }
             return Task.CompletedTask;
