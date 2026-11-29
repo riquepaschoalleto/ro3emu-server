@@ -85,3 +85,9 @@ Decisão do usuário **após** testes suficientes de combate e funcionalidade do
 - Fonte oficial: `831eda2402ad6d842665e4a58915d98aaf9f0f2a` (PR #734); dois commits e sete arquivos adicionais desde #732, relativos ao fortalecimento, refinamento, ressonância, poder e planos de armas de duas mãos.
 - [PR #5](https://github.com/riquepaschoalleto/ro3emu-server/pull/5) mesclada sem conflitos em `integration/upstream-732-20261129`, merge `e6095facea63c723bb79da4d810ff11c974cd834`. Mantido o nome da branch para não exigir nova troca local.
 - Iniciador verifica agora o ancestral #734. Validação Windows, migração, combate e testes do painel pendentes; menu gráfico próprio segue autorizado somente após atualização local.
+
+### Graphics Enhancer — diagnóstico Windows e correção do chat
+
+- Windows confirmou HEAD `8af2aeb4`, hashes SHA256 iguais da DLL compilada e instalada, inicialização `Enhancer initialized: off, HUD: OFF` e falha `Chat hook warning: Specified cast is not valid.`. Usuário relatou que /gfx foi enviado ao chat.
+- Causa provável pelo código: PassChallenges.Install já substitui LC_ChatHelper.SendMsg por um delegado C#; GraphicsEnhancer.Install tentava ler a mesma entrada como Obf_Ef (função Lua). Correção: uma única interceptação existente, com despacho dos comandos gráficos em GraphicsEnhancer.TryHandleChat, mantendo /pass e mensagens normais. Commits `2c93c081` e `149d99c9`.
+- Pendente: recompilar no Windows, confirmar log do hook compartilhado e troca de preset, chat normal e /pass; F10/F9/F8 também requerem validação. Menu gráfico próprio ainda não implementado. Nenhuma alteração na instalação principal.
