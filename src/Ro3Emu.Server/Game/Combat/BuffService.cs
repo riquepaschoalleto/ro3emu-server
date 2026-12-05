@@ -7,7 +7,8 @@ using Ro3Emu.Server.Maps;
 namespace Ro3Emu.Server.Game;
 
 /// <summary>A buff on a player: BuffConfig id, its attribute changes, when it ends (absolute server ms).
-/// <paramref name="UntilSpent"/>: a buff with no time of its own that ends when it is spent (<see cref="BuffService.AddUntilSpentAsync"/>);
+/// <paramref name="UntilSpent"/>: a buff with no time of its own that ends when it is spent (<see cref="BuffService.AddUntilSpentAsync"/>)
+/// or when the state that holds it ends (<see cref="BuffService.AddWhileHeldAsync"/>);
 /// its <paramref name="ExpireMs"/> is only the server's bound.</summary>
 public sealed record ActiveBuff(long Guid, int ConfigId, long ExpireMs, int DurationMs, IReadOnlyList<(long Attr, double Value)> Changes, long SourceId,
     int PileCount = 1, bool IsPassive = false, bool IsTotemOwned = false, int StateOrdinal = 0, bool ShowIcon = true,
@@ -69,7 +70,10 @@ public sealed partial class BuffService : IGameTicker
     // BuffConfig._iBuffID of the control groups; StateFor names the SpecialStatusConfig row each one shows.
     internal const int StunGroup = 9016, KnockBackGroup = 9017, KnockUpGroup = 9018, FreezeGroup = 9020, PetrifyGroup = 9021,
         SleepGroup = 9022, SilenceGroup = 9023, RootGroup = 9024, BlindGroup = 9025, SuperArmorGroup = 9031,
-        ControlImmunityGroup = 9032, DebuffImmunityGroup = 9033;
+        ControlImmunityGroup = 9032, DebuffImmunityGroup = 9033, SuffocationGroup = 147216, ShroudGroup = 43705;
+
+    /// <summary>Lua_GameDefine.enum_BuffStackType.NotStackAndCover: a new one covers the old.</summary>
+    private const int NotStackAndCover = 4;
 
     // Inferred: these exact buff groups are named Stun/Sleep/Silence/Frozen/Petrify/Root/Knock-Up/Invincible; matching
     // SpecialStatusConfig rows (_kName 眩晕/睡眠/沉默/冰冻/石化/定身/击飞/无敌) specify forbidden actions, applied as the
@@ -84,6 +88,8 @@ public sealed partial class BuffService : IGameTicker
         PetrifyGroup => 12, // Petrify
         RootGroup => 21, // Root (Immobilize)
         KnockUpGroup => 3, // Knock-Up -> FlyHit
+        SuffocationGroup => 18, // Isti Suffocation (14721601, "Cannot move or use skills", _iDisperse 0: must not break on hit)
+        ShroudGroup => 21, // Pharaoh Shroud (4370501, "entangled in the Pharaoh's burial shroud", _iDisperse 0): 定身 (inferred pairing)
         9034 => 25,
         49090 => 66, // Blessing of Light (4909001): SpecialStatusConfig 66 光明庇护, _kForbidden [10] (inferred pairing)
         _ => guardianOwned ? GuardianStateFor(buffGroup) : 0,
@@ -137,6 +143,8 @@ public sealed partial class BuffService : IGameTicker
         public double AttributeMultiplier { get; init; } = 1;
         public bool StackShield { get; init; }
         public bool UntilSpent { get; init; }
+        /// <summary>A skill cast again while its "cover" buff lives reaches the client as a new buff (new GUID), so its effect plays again.</summary>
+        public bool Renew { get; init; }
     }
 
     /// <summary>Place or refresh a validated buff. Zero-time source rows retain the previous 60s fallback (inferred).</summary>
@@ -157,7 +165,12 @@ public sealed partial class BuffService : IGameTicker
     /// <paramref name="shieldPerPile"/> to the live shield, up to one per pile (inferred).</summary>
     internal Task AddSkillShieldAsync(GameSession p, int configId, int durationMs, long sourceId, long shieldPerPile) =>
         AddCoreAsync(p, configId, durationMs, sourceId, null,
-            new BuffAddOptions { ShieldAmount = shieldPerPile, StackShield = true });
+            new BuffAddOptions { ShieldAmount = shieldPerPile, StackShield = true, Renew = true });
+
+    /// <summary>Apply a player skill's buff. Cast again while it is live, it reaches the client as a new buff (see
+    /// <see cref="BuffAddOptions.Renew"/> in <see cref="AddCoreAsync"/>), so its sound and effect play again.</summary>
+    internal Task AddSkillBuffAsync(GameSession p, int configId, int durationMs, long sourceId) =>
+        AddCoreAsync(p, configId, durationMs, sourceId, null, new BuffAddOptions { Renew = true });
 
     internal Task AddGuardianAsync(GameSession p, int configId, int durationMs, long sourceId, long shieldAmount = 0,
         bool shieldDebuffImmunity = false, int hpFloorBasisPoints = 0, double attributeMultiplier = 1) =>
@@ -191,10 +204,26 @@ public sealed partial class BuffService : IGameTicker
             ? Math.Min(maxStack, existing.PileCount + 1) : 1);
         // LC_Buff_System.UpdateBuffData copies a known GUID's times, stack and source, never its config: a new level under the old GUID would keep the old row on the client.
         if (existing != null && existing.ConfigId != configId) { await RemoveAsync(p, existing); existing = null; }
+        long guid = existing?.Guid ?? Interlocked.Increment(ref _guids);
+        // LC_Buff_Component._onAddBuff replays a known GUID's start effect and sound only for _iStackType 5 ResetTime; for 4
+        // NotStackAndCover (most skill buffs) it only updates the timer. (inferred) A skill cast again while its cover buff lives is
+        // told as the old buff ending (its finish effect plays, as a cover replaces it) and a new GUID starting. ResetTime and the
+        // other types keep their GUID, and ticking and halo buffs too (their timers are keyed by it).
+        if (options.Renew && existing != null && stackType == NotStackAndCover && pile == 1 && Visible(existing)
+            && !Rules.Periodic.ContainsKey(configId) && !Rules.Halos.ContainsKey(configId))
+        {
+            _immunityCharges.Remove((ulong)existing.Guid); // the new GUID starts with its full charges
+            await ToPlayerAndViewersAsync(p, BuffRemove, new BuffRemoveNotify { UnitId = p.Role.Id, BuffGuids = { existing.Guid } });
+            await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange
+            {
+                EntityUuid = (ulong)p.Role.Id, BuffInfo = new AoIBuffInfo { RemoveBuffs = { existing.Guid } },
+            });
+            guid = Interlocked.Increment(ref _guids);
+        }
         IEnumerable<(long Id, double Value)> pairs = GameData.Pairs(row, "_kChangeAttri");
         if (SourceAttributes != null) pairs = SourceAttributes(sourceId, row, [.. pairs]);
         var changes = pairs.Select(c => (c.Id, c.Value * pile * options.AttributeMultiplier)).ToList();
-        var buff = new ActiveBuff(existing?.Guid ?? Interlocked.Increment(ref _guids), configId,
+        var buff = new ActiveBuff(guid, configId,
             now + durationMs, durationMs, changes, sourceId, pile, StateOrdinal: StateFor(configId, group, options.GuardianOwned),
             ShieldRemaining: options.StackShield ? SkillShieldRules.Stacked(LiveShield(existing), options.ShieldAmount, pile) : Math.Max(0, options.ShieldAmount),
             IsGuardianOwned: options.GuardianOwned, ShieldDebuffImmunity: options.ShieldDebuffImmunity, HpFloorBasisPoints: options.HpFloorBasisPoints,
@@ -203,7 +232,7 @@ public sealed partial class BuffService : IGameTicker
         p.Buffs.Add(buff);
         TrackPeriodic(p, null, buff);
         TrackHalo(p, buff);
-        _log.LogInformation("{Name} gets buff {Buff} x{Pile} for {Ms} ms", p.Role.Name, configId, pile, durationMs);
+        if (_log.IsEnabled(LogLevel.Debug)) _log.LogDebug("{Name} gets buff {Buff} x{Pile} for {Ms} ms", p.Role.Name, configId, pile, durationMs);
         var info = Wire(buff);
         await ToPlayerAndViewersAsync(p, BuffUpdate, new BuffUpdateNotify { UnitId = p.Role.Id, Buffs = { info } });
         await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange
@@ -213,7 +242,7 @@ public sealed partial class BuffService : IGameTicker
         if (existing?.StateOrdinal != buff.StateOrdinal || buff.StateOrdinal != 0) await RefreshControlAsync(p);
         if (options.GuardianOwned && group == BlindGroup) await PublishBlindAsync(p);
         if (buff.Changes.Count > 0 || existing?.Changes.Count > 0 || buff.ShieldRemaining > 0 || existing?.ShieldRemaining > 0)
-            await _character.RefreshStatsAsync(p);
+            await _character.RefreshBuffStatsAsync(p);
         foreach (var handler in Changed.Handlers) await handler(p);
     }
 
@@ -259,7 +288,7 @@ public sealed partial class BuffService : IGameTicker
                 Duration = durationMs, PileCount = count, SourceId = sourceId } },
             IsViewSync = false,
         });
-        if (changes.Length > 0) await _character.RefreshStatsAsync(p);
+        if (changes.Length > 0) await _character.RefreshBuffStatsAsync(p);
     }
 
     /// <summary>Timed totem proc. Unlike the ordinary single-config buff path, independent item sources retain their own GUID.</summary>
@@ -279,7 +308,7 @@ public sealed partial class BuffService : IGameTicker
                 Duration = durationMs, PileCount = 1, SourceId = sourceId } },
             IsViewSync = false,
         });
-        if (buff.Changes.Count > 0) await _character.RefreshStatsAsync(p);
+        if (buff.Changes.Count > 0) await _character.RefreshBuffStatsAsync(p);
     }
 
     /// <summary>A guardian's buff on a unit: unlike an ordinary unit buff that is no debuff, it counts
@@ -341,6 +370,7 @@ public sealed partial class BuffService : IGameTicker
     public async Task RemoveAsync(GameSession p, ActiveBuff buff)
     {
         if (p.Role == null || !p.Buffs.Remove(buff)) return;
+        _immunityCharges.Remove((ulong)buff.Guid);
         // Totem reconciliation during role loading rebuilds the snapshot before the new unit exists.
         if (buff.IsTotemOwned && p.SceneLoading)
         {
@@ -355,7 +385,7 @@ public sealed partial class BuffService : IGameTicker
         });
         if (buff.StateOrdinal != 0) await RefreshControlAsync(p);
         if (buff.IsGuardianOwned && buff.ConfigId / 100 == BlindGroup) await PublishBlindAsync(p);
-        if (buff.Changes.Count > 0 || buff.ShieldRemaining > 0) await _character.RefreshStatsAsync(p);
+        if (buff.Changes.Count > 0 || buff.ShieldRemaining > 0) await _character.RefreshBuffStatsAsync(p);
         foreach (var handler in Changed.Handlers) await handler(p);
     }
 
@@ -391,6 +421,15 @@ public sealed partial class BuffService : IGameTicker
     /// </summary>
     internal Task AddUntilSpentAsync(GameSession p, int configId, long sourceId, int? piles = null) =>
         AddCoreAsync(p, configId, UntilSpentBoundMs, sourceId, piles, new BuffAddOptions { UntilSpent = true });
+
+    /// <summary>
+    /// A buff that stands while a state lasts and is removed by its owner when the state ends (a ridden mount's bind buffs and
+    /// the riding passives' rows, <see cref="RidingEffects"/>). Like an until-spent buff it reaches the client with no time, and the
+    /// mode it selects shows no countdown: the wolf's bind buff 1331001 selects Warg Strike's mode 1, whose slot counted a day down
+    /// from the server's bound. <paramref name="boundMs"/> is only the server's bound.
+    /// </summary>
+    internal Task AddWhileHeldAsync(GameSession p, int configId, int boundMs, long sourceId) =>
+        AddCoreAsync(p, configId, boundMs, sourceId, null, new BuffAddOptions { UntilSpent = true });
 
     /// <summary>How many piles of a buff group a monster holds.</summary>
     internal int UnitPiles(WorldUnit unit, int buffGroup) => _unitBuffs.TryGetValue(unit.Uid, out var list)
@@ -431,7 +470,7 @@ public sealed partial class BuffService : IGameTicker
                 {
                     EntityUuid = (ulong)p.Role.Id, BuffInfo = new AoIBuffInfo { AddBuffs = { info } },
                 });
-                if (buff.Changes.Count > 0) await _character.RefreshStatsAsync(p);
+                if (buff.Changes.Count > 0) await _character.RefreshBuffStatsAsync(p);
                 foreach (var handler in Changed.Handlers) await handler(p);
             }
             if (count == 0) break;
@@ -481,6 +520,35 @@ public sealed partial class BuffService : IGameTicker
         entity.ObjStagger = new AoiObjStaggerInfo { StaggerMask = p.Combat.StaggerBits };
     }
 
+    /// <summary>
+    /// Holds the caster in place until <paramref name="untilMs"/> (0 releases it), then lets go on its own unless a later
+    /// cast moved the hold on. The release clears the hold itself rather than trusting the clock: the timer runs on the
+    /// loop's monotonic time and the hold is compared with wall-clock NowMs, so an early tick must not leave it set.
+    /// </summary>
+    internal async Task HoldWalkForCastAsync(GameSession p, long untilMs)
+    {
+        p.Combat.CastWalkLockUntilMs = untilMs;
+        await RefreshControlAsync(p);
+        long left = untilMs - _loop.NowMs;
+        if (left <= 0) return;
+        _loop.ScheduleRuntimeFor(p, TimeSpan.FromMilliseconds(left), async () =>
+        {
+            if (p.Combat.CastWalkLockUntilMs != untilMs) return;
+            p.Combat.CastWalkLockUntilMs = 0;
+            await RefreshControlAsync(p);
+        });
+    }
+
+    /// <summary>Death, a scene change or a role switch ends a Lock skill's hold with the caster's skills; a loading scene
+    /// is refreshed on arrival.</summary>
+    internal Task EndCastHoldAsync(GameSession p)
+    {
+        if (p.Combat.CastWalkLockUntilMs == 0) return Task.CompletedTask;
+        if (!p.SceneLoading) return HoldWalkForCastAsync(p, 0);
+        p.Combat.CastWalkLockUntilMs = 0;
+        return Task.CompletedTask;
+    }
+
     public bool HasForbidden(GameSession p, int ordinal) => p.Combat.ForbiddenOrdinals.Contains(ordinal)
         || (p.Combat.ImmuneDeathOffer != null && ordinal == ForbiddenState.Damage)
         || (p.Combat.ImmuneRecoveryUntilMs > _loop.NowMs
@@ -526,6 +594,10 @@ public sealed partial class BuffService : IGameTicker
             status |= 1UL << 24; // Invincible(25) while the 31134 choice is pending (inferred).
             forbidden |= ForbiddenMask(9);
         }
+        // A Lock skill's hold: the client stops its own walk only on 2702's Walk bit (LC_Unit_Player.IsSkillBlockMove reads
+        // StatusForbidden; LC_Movement_Base.CheckMovementEnable). Sent, not added to ForbiddenOrdinals: the server's own
+        // walk checks keep their rules (inferred).
+        if (p.Combat.CastWalkLockUntilMs > _loop.NowMs) forbidden |= ForbiddenMask(3);
         if (p.Combat.ImmuneRecoveryUntilMs > _loop.NowMs)
         {
             status |= (1UL << 24) | (1UL << 8) | (1UL << 9); // Invincible/CanNotMove/CanNotSkill.
@@ -590,7 +662,8 @@ public sealed partial class BuffService : IGameTicker
             // Every session, every tick: copy the list only when something in it has expired.
             if (AnyExpired(s.Buffs, now))
                 foreach (var b in s.Buffs.Where(b => b.ExpireMs <= now).ToList()) ExpireOnce(b, "buff expiration", () => RemoveAsync(s, b), owner: s);
-            TickEnergy(s, now);
+            // A sleeping solo-world bot's energy waits for its map to wake (TickEnergy then catches up in one step).
+            if (!Bots.BotBrain.Sleeps(s)) TickEnergy(s, now);
             TickImmuneDeath(s, now);
         }
         List<long>? due = null;

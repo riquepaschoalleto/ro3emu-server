@@ -21,6 +21,9 @@ public sealed partial class SkillCastingService
     private const uint SkillCdUpdate = CombatService.SkillCdUpdate;
 
     private readonly CombatService _combat;
+    /// <summary>Whether a BeforeCast handler will write durable state for this cast (the mount's dismount): the cast then
+    /// writes the role's field journal before it pays anything (stage C3). Installed by composition.</summary>
+    internal Func<GameSession, int, bool>? BeforeCastWrites { get; set; }
     private readonly World _world;
     private readonly MonsterService _monsters;
     private readonly CharacterService _character;
@@ -48,7 +51,8 @@ public sealed partial class SkillCastingService
         _loop = loop;
         _log = log;
         skills.Learned.Subscribe(RefreshSkillParametersAsync, order: -10);
-        buffs.Changed.Subscribe(RefreshSkillParametersAsync, order: -10);
+        buffs.Changed.Subscribe(RefreshSkillParametersOnBuffsAsync, order: -10);
+        character.JobChanged.Subscribe(RefreshSkillParametersAsync); // the new line's passives (LearnedPassive gates on the career)
         talents.EffectsChanged.Subscribe(RefreshSkillParametersAsync);
         emblems.EffectsChanged.Subscribe(RefreshSkillParametersAsync);
         scene.Loaded.Subscribe(RefreshSkillParametersAsync);

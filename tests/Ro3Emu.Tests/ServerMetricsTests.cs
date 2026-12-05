@@ -66,9 +66,10 @@ public sealed class ServerMetricsTests
         using var metrics = new ServerMetrics(observeRuntime: false);
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
         await loop.StartAsync(default);
-        // InvokeAsync<T> resumes in its own Complete state machine once the work completes from another thread.
+        // InvokeAsync<T> resumes in its own Complete state machine once the work it awaits completes.
         var invoked = loop.InvokeAsync(CompletesOffTheLoop);
-        await Task.Run(() => _offLoop.SetResult(true));
+        // Completed by a later loop item, so the first has already awaited it (completing it first leaves no continuation).
+        loop.Post(() => { _offLoop.SetResult(true); return Task.CompletedTask; });
         Assert.True(await invoked);
         await loop.InvokeAsync(() => Task.CompletedTask);
         var work = Snapshot(metrics).GetProperty("loop").GetProperty("itemWork");
@@ -323,7 +324,10 @@ public sealed class ServerMetricsTests
         Assert.Equal(256, fired);
         await loop.StopAsync(default);
         var loopMetrics = Snapshot(metrics).GetProperty("loop");
-        Assert.True(loopMetrics.GetProperty("timerLatenessMs").GetProperty("max").GetDouble() >= 50);
-        Assert.True(loopMetrics.GetProperty("cadenceMs").GetProperty("count").GetInt64() >= 4);
+        // Every deadline's lateness is recorded; the ones the first tick could not start ran before the tick after it
+        // (GameLoop.Run's leftovers), not 64 per tick over four more ticks.
+        var lateness = loopMetrics.GetProperty("timerLatenessMs");
+        Assert.Equal(257, lateness.GetProperty("count").GetInt64());
+        Assert.True(lateness.GetProperty("max").GetDouble() < GameLoop.TickInterval.TotalMilliseconds * 3);
     }
 }

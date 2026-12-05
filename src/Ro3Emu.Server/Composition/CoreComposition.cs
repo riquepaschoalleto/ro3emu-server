@@ -24,7 +24,7 @@ internal static partial class CoreComposition
         // One server per data dir: taken before anything opens the database, released when the app is disposed.
         services.AddSingleton(_ => RealmLock.Acquire(options.DataDir));
         services.AddSingleton(Options.Create(options));
-        services.AddSingleton(clock ?? TimeProvider.System);
+        services.AddSingleton(clock ?? TestZoneClock.For(options.Testing.LocalUtcOffsetMinutes) ?? TimeProvider.System);
         services.AddSingleton<GameCalendar>();
         // GM and Admin accounts need two-factor authentication on a public panel unless the operator says otherwise.
         options.Panel.RequireAdmin2FA ??= !options.LocalOnly();
@@ -397,6 +397,7 @@ internal sealed class GameLoopTickers(IServiceProvider services) : IHostedServic
         Add<GuildCaravanService>();
         Add<WildAfkService>();
         Add<KillBagSync>(); // the held bag sync of kills, sent after a pause in the fight
+        Add<FieldGainsService>(); // due field-kill checkpoints (stage C3, Ro3Emu:FieldKillCheckpoint)
         Add<MvpService>();
         Add<TerritoryWarsService>();
         Add<TerritoryEscortService>();

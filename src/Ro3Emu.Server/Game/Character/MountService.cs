@@ -287,14 +287,22 @@ public sealed partial class MountService : IGameTicker
     /// MountFlightSwitchAsync). The caller holds the character lock.
     /// </summary>
     /// <returns>The milliseconds the cast waits for the dismount to play, zero when nobody got off.</returns>
-    private async Task<int> DismountForCastAsync(GameSession s, int skillId)
+    internal bool DismountsForCast(GameSession s, int skillId)
     {
         long id = s.Mounts == null ? 0 : Rider(s);
-        if (id == 0 || Slot(id) != SystemSlot || s.WorldState.Flying
-            || FlySkills(_data, s) is { } fly && (skillId == fly.Up || skillId == fly.Down)) return 0;
+        return id != 0 && Slot(id) == SystemSlot && !s.WorldState.Flying
+            && !(FlySkills(_data, s) is { } fly && (skillId == fly.Up || skillId == fly.Down));
+    }
+
+    private async Task<int> DismountForCastAsync(GameSession s, int skillId)
+    {
+        if (!DismountsForCast(s, skillId)) return 0;
         var next = s.Mounts!.Clone();
         if (next.MountIds.TryGetValue(SystemSlot, out var choice)) choice.IsRiding = false;
         var state = CopyState(s); state.QuestMount = 0;
+        // The cast holds the character gate without the field barrier (stage C3): the dismount writes the bag state, so the
+        // role's field kills are written first.
+        await FieldGainsService.FlushNowAsync(s);
         await CommitAsync(s, next, state);
         return DismountMs;
     }
@@ -389,7 +397,7 @@ public sealed partial class MountService : IGameTicker
         _lastTick = time.Now;
         // Combat/death can invalidate riding without a MountService event. Preserve that small gate for
         // riders only; expiry itself is handled by the removable deadline above.
-        foreach (var s in _sessions.All().Where(s => s.Role != null && s.Mounts != null && Rider(s) != 0))
+        foreach (var s in _sessions.All().Where(s => s.Role != null && s.Mounts != null && Rider(s) != 0 && !Bots.BotBrain.Sleeps(s)))
         {
             var lease = _deadlines.Capture(s);
             _loop.PostOwned(s, () => ReconcileCoreAsync(s, lease));

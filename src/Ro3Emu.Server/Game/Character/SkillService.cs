@@ -79,7 +79,7 @@ public sealed partial class SkillService
 
     private int FindNormalAttack(int career)
     {
-        int named = _data.Row("JobConfig", career) is { } job && job.TryGetProperty("_kSkillNormalID", out var n) && n.ValueKind == JsonValueKind.Array && n.GetArrayLength() > 0
+        int named = _data.Row("JobConfig", career) is { } job && job.TryGetField("_kSkillNormalID", out var n) && n.ValueKind == JsonValueKind.Array && n.GetArrayLength() > 0
             ? n[0].GetInt32() : 1000001;
         if (_data.Row("SkillConfig", named) != null) return named;
         return _unnamedAttacks.GetOrAdd(career, c =>
@@ -131,6 +131,17 @@ public sealed partial class SkillService
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, IReadOnlyDictionary<int, int>> _replacements = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, IReadOnlyList<(int Group, int Career)>> _trees = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, HashSet<int>> _treeGroups = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, int[]> _earnedBy = new();
+
+    /// <summary>The skill points a rank's job levels give (JobLvConfig _iSkillPoint, row rank * 100 + level): [n] is the
+    /// sum of levels 1 to n, up to the first level without a row (100 at most).</summary>
+    private int[] EarnedBy(int rank) => _earnedBy.TryGetValue(rank, out var known) ? known : _earnedBy.GetOrAdd(rank, r =>
+    {
+        var sums = new List<int> { 0 };
+        for (int lv = 1; lv <= 100 && _data.Row("JobLvConfig", r * 100L + lv) is { } row; lv++)
+            sums.Add(sums[^1] + (int)GameData.Int(row, "_iSkillPoint"));
+        return [.. sums];
+    });
 
     private IReadOnlyDictionary<int, int> Replacements(int career) => _replacements.GetOrAdd(career, c => _data.Row("JobConfig", c) is { } row
         ? GameData.Pairs(row, "_kSkillReplace").ToDictionary(p => (int)p.Id, p => (int)p.Value)
@@ -155,10 +166,21 @@ public sealed partial class SkillService
 
     private int Initial(RoleProgress p, int group)
     {
-        if (_data.Row("SkillConfig", RealId(group, 1)) is not { } row) return 0;
-        int activation = (int)GameData.Int(row, "_iActivateCondition");
-        return activation <= 0 || p.Level >= activation ? (int)GameData.Int(row, "_iInitialLevel") : 0;
+        var (activation, initial) = InitialOf(group);
+        return activation <= 0 || p.Level >= activation ? initial : 0;
     }
+
+    // Level() asks every passive of every stat sheet for its starting level; a group's level-1 row is static game data, and
+    // reading its fields by name from the JSON row was the largest share of the loop's time at 200 players.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (int Activation, int Initial)> _initials = new();
+
+    private (int Activation, int Initial) InitialOf(int group) => _initials.GetOrAdd(group, g =>
+        SkillConfig.Get(_data, RealId(g, 1)) is { } row ? ((int)row.ActivateCondition, (int)row.InitialLevel) : (0, 0));
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, long> _basicTypes = new();
+
+    /// <summary>SkillConfig._iBasicType of a row id (1 active, 0 passive), or -1 when the row does not exist.</summary>
+    internal long BasicType(int rowId) => _basicTypes.GetOrAdd(rowId, id => SkillConfig.Get(_data, id) is { } row ? row.BasicType : -1);
 
     /// <summary>Skill points per job rank: earned from JobLvConfig._iSkillPoint (whole earlier ranks, current rank up to the job level) minus spent.</summary>
     private Dictionary<int, int> SkillPoints(RoleProgress p)
@@ -167,14 +189,8 @@ public sealed partial class SkillService
         int currentRank = Rank(p.Career);
         for (int rank = 1; rank <= currentRank; rank++)
         {
-            int earned = 0;
-            for (int lv = 1; lv <= 100; lv++)
-            {
-                if (rank == currentRank && lv > p.JobLevel) break;
-                if (_data.Row("JobLvConfig", rank * 100L + lv) is not { } row) break;
-                earned += (int)GameData.Int(row, "_iSkillPoint");
-            }
-            points[rank] = earned;
+            var earnedBy = EarnedBy(rank);
+            points[rank] = earnedBy[Math.Clamp(rank == currentRank ? p.JobLevel : 100, 0, earnedBy.Length - 1)];
         }
         foreach (var (group, career) in Tree(p.Career))
         {
@@ -557,7 +573,7 @@ public sealed partial class SkillService
 
     /// <summary>Active skills can go on the bar: SkillConfig._iBasicType 1 (passives such as Sword Mastery have 0).</summary>
     private bool IsActive(int group) =>
-        RealId(group, 1) is var id and > 0 && _data.Row("SkillConfig", id) is { } row && GameData.Int(row, "_iBasicType") == 1;
+        RealId(group, 1) is var id and > 0 && BasicType(id) == 1;
 
     /// <summary>The skill group of a career's normal attack (JobConfig._kSkillNormalID).</summary>
     private int CareerNormalGroup(int career) =>
@@ -950,7 +966,7 @@ public sealed partial class SkillService
             int level = Level(p, group);
             if (level <= Initial(p, group)) continue;
             if (_data.Row("SkillConfig", RealId(group, level)) is not { } row) return false;
-            if (!row.TryGetProperty("_kPreSkillRequired", out var pre) || pre.ValueKind != JsonValueKind.Array) continue;
+            if (!row.TryGetField("_kPreSkillRequired", out var pre) || pre.ValueKind != JsonValueKind.Array) continue;
             foreach (var req in pre.EnumerateArray())
                 if (req.ValueKind == JsonValueKind.Array && req.GetArrayLength() >= 2 && GameData.Number(req[0]) is { } g
                     && GameData.Number(req[1]) is { } l)
