@@ -64,7 +64,7 @@ if ($LASTEXITCODE -eq 0) {
 VerifyExit 'git switch'
 & git -C $repo merge --ff-only "origin/$Branch"
 VerifyExit 'git merge --ff-only'
-$upstream = if ($Branch -eq 'integration/upstream-732-20261129') { '831eda2402ad6d842665e4a58915d98aaf9f0f2a' } else { 'd3dd975413458e0758946e2dc9b0a3c960a9c2bc' }
+$upstream = if ($Branch -eq 'integration/upstream-732-20261129') { 'f9c6429181c984bc0c38494c278a9d7b35761139' } else { 'd3dd975413458e0758946e2dc9b0a3c960a9c2bc' }
 & git -C $repo merge-base --is-ancestor $upstream HEAD
 VerifyExit 'Confirmacao do upstream sincronizado'
 
