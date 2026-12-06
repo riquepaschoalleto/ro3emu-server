@@ -58,6 +58,7 @@ namespace Ro3Emu.ClientHooks
         }
 
         private const string PrefKey = "Ro3Emu.GraphicsPreset";
+        private const string HudPrefKey = "Ro3Emu.GraphicsHud";
         private const int BenchmarkFramesPerStage = 240;
         private const int BenchmarkWarmupFrames = 30;
 
@@ -104,6 +105,9 @@ namespace Ro3Emu.ClientHooks
 
         public static Preset CurrentPreset => _currentPreset;
         public static bool IsBenchmarking => _benchmarkActive;
+        internal static bool IsEnabled => _enabled;
+        internal static bool IsHudVisible => _showPerfHud;
+        internal static bool HasBenchmarkReport => BenchmarkResults.Count == 3 && !string.IsNullOrEmpty(_benchmarkReportSummary);
 
         /// <summary>Called from UiTweaks.Tick every frame.</summary>
         public static void Tick()
@@ -118,6 +122,7 @@ namespace Ro3Emu.ClientHooks
             {
                 Init();
             }
+            GraphicsSettingsMenu.Tick();
             if (!_enabled) { CheckInput(); return; }
 
             if (_autoBenchmarkTriggerTime > 0f && Time.unscaledTime >= _autoBenchmarkTriggerTime && !_benchmarkActive)
@@ -153,6 +158,7 @@ namespace Ro3Emu.ClientHooks
             _enabled = saved is >= 0 and <= 2;
             if (_enabled) _currentPreset = (Preset)saved;
 
+            _showPerfHud = PlayerPrefs.GetInt(HudPrefKey, 0) != 0;
             string envHud = Environment.GetEnvironmentVariable("RO3EMU_GRAPHICS_FPS_HUD");
             if (!string.IsNullOrEmpty(envHud) && (envHud == "1" || envHud.Equals("true", StringComparison.OrdinalIgnoreCase)))
             {
@@ -318,7 +324,7 @@ namespace Ro3Emu.ClientHooks
                 else if (arg == "2" || arg == "cinematic" || arg == "ultra" || arg == "high") SetPreset(Preset.Cinematic);
                 else if (arg == "bench" || arg == "benchmark" || arg == "test") StartBenchmark();
                 else if (arg == "perf" || arg == "hud" || arg == "fps") ToggleHud();
-                else if (arg == "report") { _showBenchmarkModal = true; }
+                else if (arg == "report") ShowBenchmarkReport();
                 else
                 {
                     ShowNotice("Usage: /gfx [off | vanilla | enhanced | cinematic | bench | perf | report]");
@@ -378,6 +384,7 @@ namespace Ro3Emu.ClientHooks
         {
             _currentPreset = preset;
             _enabled = true;
+            InitRecorders();
             PatchLuaQualityOnce();
             if (!_benchmarkActive)
             {
@@ -408,12 +415,20 @@ namespace Ro3Emu.ClientHooks
             }
         }
 
-        private static void ToggleHud()
+        internal static void ToggleHud()
         {
             if (!_enabled) { ShowNotice("Turn the graphics enhancer on first (F10 or /gfx)"); return; }
             InitRecorders();
             _showPerfHud = !_showPerfHud;
+            PlayerPrefs.SetInt(HudPrefKey, _showPerfHud ? 1 : 0);
+            PlayerPrefs.Save();
             ShowNotice("Performance HUD: " + (_showPerfHud ? "ON" : "OFF"));
+        }
+
+        internal static void ShowBenchmarkReport()
+        {
+            if (IsBenchmarking || !HasBenchmarkReport) { ShowNotice("Nenhum teste de desempenho concluído nesta sessão."); return; }
+            _showBenchmarkModal = true;
         }
 
         public static void StartBenchmark()
