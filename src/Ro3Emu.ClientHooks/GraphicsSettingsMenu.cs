@@ -13,7 +13,7 @@ namespace Ro3Emu.ClientHooks
     internal static class GraphicsSettingsMenu
     {
         private const string SectionName = "Ro3Emu_GraphicsSettings";
-        private static readonly string[] PresetNames = { "Desativado", "Vanilla (leve)", "Aprimorado", "Cinematográfico" };
+        private static readonly string[] PresetNames = { "Desativado", "Leve (padrão móvel)", "Aprimorado", "Cinematográfico" };
         private static readonly Color PanelColor = new Color(0.11f, 0.13f, 0.17f, 0.96f);
         private static readonly Color ButtonColor = new Color(0.23f, 0.26f, 0.32f);
         private static readonly Color SelectedColor = new Color(0.44f, 0.34f, 0.17f);
@@ -31,6 +31,7 @@ namespace Ro3Emu.ClientHooks
         private static Transform _benchmarkOwner;
         private static float _startAfter = -1f;
         private static int _lastDiagnostic;
+        private static int _lastCandidate;
 
         internal static void Tick()
         {
@@ -54,6 +55,11 @@ namespace Ro3Emu.ClientHooks
                     var owner = SettingsOwner(scroll.transform);
                     if (owner == null) continue;
                     int evidence = GraphicsLabels(scroll.content, out var sample);
+                    if (_lastCandidate != owner.GetInstanceID())
+                    {
+                        _lastCandidate = owner.GetInstanceID();
+                        Debug.Log("[Ro3Emu.GraphicsMenu] Settings scroll candidate: " + PathOf(scroll.content) + "; graphics categories=" + evidence);
+                    }
                     if (evidence < 2 || sample == null || sample.font == null) continue;
                     if (Attach(scroll, owner, sample))
                     {
@@ -67,6 +73,8 @@ namespace Ro3Emu.ClientHooks
                         Debug.LogWarning("[Ro3Emu.GraphicsMenu] Graphics scroll recognized but layout unsupported: " + PathOf(scroll.content));
                     }
                 }
+                // The settings screen is not normally open: avoid repeated global UI scans during gameplay.
+                _nextScan = Time.unscaledTime + 1.5f;
             }
             catch (Exception e)
             {
@@ -85,6 +93,7 @@ namespace Ro3Emu.ClientHooks
                 if (!name.StartsWith("UI_Sys_", StringComparison.OrdinalIgnoreCase) &&
                     !name.StartsWith("UI_Com_", StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.StartsWith("UI_Sys_Set", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("UI_Com_Set", StringComparison.OrdinalIgnoreCase) ||
                     Has(name, "setting", "option", "systemset", "graphicsconfig"))
                     result = t;
             }
@@ -108,7 +117,7 @@ namespace Ro3Emu.ClientHooks
                 if (_section != null && label.transform.IsChildOf(_section)) continue;
                 string s = label.text.Trim();
                 int flag = 0;
-                if (Has(s, "graphics quality", "image quality", "graphic quality", "qualidade gráfica", "qualidade grafica", "畫質", "画质")) flag = 1;
+                if (Has(s, "graphics quality", "image quality", "graphic quality", "qualidade gráfica", "qualidade grafica", "display quality", "畫質", "画质", "畫面品質", "画面质量")) flag = 1;
                 else if (Has(s, "resolution", "resolução", "resolucao", "解析度", "分辨率", "解像度")) flag = 2;
                 else if (Has(s, "frame rate", "framerate", "fps", "taxa de quadros", "幀率", "帧率", "フレームレート")) flag = 4;
                 else if (Has(s, "shadow", "sombra", "陰影", "阴影", "影品質")) flag = 8;
