@@ -14,11 +14,18 @@ namespace Ro3Emu.ClientHooks
     {
         private const string SectionName = "Ro3Emu_GraphicsSettings";
         private static readonly string[] PresetNames = { "Desativado", "Leve (padrão móvel)", "Aprimorado", "Cinematográfico" };
-        private static readonly Color PanelColor = new Color(0.11f, 0.13f, 0.17f, 0.96f);
-        private static readonly Color ButtonColor = new Color(0.23f, 0.26f, 0.32f);
-        private static readonly Color SelectedColor = new Color(0.44f, 0.34f, 0.17f);
-        private static readonly Color TextColor = new Color(0.96f, 0.93f, 0.86f);
+        // Match the parchment, brown ink and olive selection of the native graphics screen.
+        private static readonly Color ButtonColor = new Color32(224, 210, 179, 255);
+        private static readonly Color HoverColor = new Color32(245, 232, 199, 255);
+        private static readonly Color PressedColor = new Color32(197, 179, 142, 255);
+        private static readonly Color SelectedColor = new Color32(215, 219, 190, 255);
+        private static readonly Color BorderColor = new Color32(151, 129, 94, 255);
+        private static readonly Color SelectedBorder = new Color32(100, 120, 75, 255);
+        private static readonly Color TextColor = new Color32(91, 72, 49, 255);
+        private static readonly Color DisabledColor = new Color32(185, 173, 150, 255);
+        private static readonly Color DisabledText = new Color32(117, 105, 86, 255);
         private static readonly Button[] Presets = new Button[4];
+        private static Sprite _solidSprite, _circleSprite;
 
         private static float _nextScan;
         private static ScrollRect _scroll;
@@ -26,6 +33,8 @@ namespace Ro3Emu.ClientHooks
         private static RectTransform _section, _manualContent;
         private static float _originalHeight, _extendedHeight;
         private static TMP_Text _status, _hudLabel, _testLabel;
+        private static readonly Image[] PresetDots = new Image[4];
+        private static Image _hudDot;
         private static Button _hud, _test, _report;
         private static bool _queued;
         private static Transform _benchmarkOwner;
@@ -165,7 +174,8 @@ namespace Ro3Emu.ClientHooks
             float width = content.rect.width - (vertical != null ? vertical.padding.horizontal : 0);
             float font = Mathf.Clamp(sample.fontSize, 16f, 32f);
             if (width < font * 10f || content.rect.height < 1f) return false;
-            float height = font * 13.5f;
+            bool wide = width >= font * 42f;
+            float height = font * (wide ? 8.8f : 13f);
             var section = NewRect(SectionName, content);
             _section = section;
             _owner = owner;
@@ -199,34 +209,137 @@ namespace Ro3Emu.ClientHooks
                 content.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, _extendedHeight);
             }
 
-            var bg = section.gameObject.AddComponent<Image>();
-            bg.color = PanelColor;
-            bg.raycastTarget = false;
-            var title = Label(section, sample.font, "Aprimoramento gráfico", font, 0.04f, 0.89f, 0.96f, 0.98f);
-            title.fontStyle = FontStyles.Bold;
-            _status = Label(section, sample.font, "", font * 0.83f, 0.04f, 0.75f, 0.96f, 0.88f);
-            for (int i = 0; i < Presets.Length; i++)
-            {
-                int mode = i - 1;
-                float left = i % 2 == 0 ? 0.04f : 0.52f;
-                float top = i < 2 ? 0.73f : 0.59f;
-                Presets[i] = MakeButton(section, sample.font, PresetNames[i], font * 0.88f,
-                    left, top - 0.12f, left + 0.44f, top, () => SelectPreset(mode), out _);
-            }
-
-            _hud = MakeButton(section, sample.font, "", font * 0.88f, 0.04f, 0.32f, 0.96f, 0.44f,
-                () => GraphicsEnhancer.ToggleHud(), out _hudLabel);
-            _test = MakeButton(section, sample.font, "", font * 0.83f, 0.04f, 0.18f, 0.48f, 0.30f,
-                QueueBenchmark, out _testLabel);
-            _report = MakeButton(section, sample.font, "Ver relatório", font * 0.83f, 0.52f, 0.18f, 0.96f, 0.30f,
-                GraphicsEnhancer.ShowBenchmarkReport, out _);
-            Label(section, sample.font, "Desativar restaura as opções originais após reiniciar o jogo.",
-                font * 0.72f, 0.04f, 0.02f, 0.96f, 0.16f);
+            BuildControls(section, content, sample, font, wide);
 
             section.gameObject.SetActive(true);
             LayoutRebuilder.ForceRebuildLayoutImmediate(content);
             Debug.Log("[Ro3Emu.GraphicsMenu] Attached: " + PathOf(content));
             return true;
+        }
+
+        private static void BuildControls(RectTransform section, RectTransform content, TMP_Text sample, float font, bool wide)
+        {
+            // Reuse the native section heading font when it is present, otherwise the graphics label font.
+            TMP_Text heading = sample;
+            foreach (var text in content.GetComponentsInChildren<TMP_Text>(false))
+            {
+                if (text.font != null && Has(text.text ?? "", "Qualidade Visual", "Visual Quality", "Graphics Quality"))
+                {
+                    heading = text;
+                    break;
+                }
+            }
+
+            var title = Label(section, heading.font, "Aprimoramento gráfico", font * 1.06f, 0.025f, 0.84f, 0.58f, 0.99f);
+            title.alignment = TextAlignmentOptions.MidlineLeft;
+            title.fontStyle = heading.fontStyle;
+            _status = Label(section, sample.font, "", font * 0.80f, 0.58f, 0.84f, 0.975f, 0.99f);
+            _status.alignment = TextAlignmentOptions.MidlineRight;
+
+            var divider = NewRect("Divider", section);
+            Anchor(divider, 0.02f, 0.815f, 0.98f, 0.815f);
+            divider.sizeDelta = new Vector2(0f, Mathf.Max(1f, font * 0.075f));
+            var line = AddImage(divider, SolidSprite(), BorderColor, false);
+            line.color = new Color(BorderColor.r, BorderColor.g, BorderColor.b, 0.65f);
+
+            BuildPresetButtons(section, sample.font, font, wide);
+            BuildActionButtons(section, sample.font, font, wide);
+            var note = Label(section, sample.font, "Desativar restaura as opções originais após reiniciar o jogo.",
+                font * 0.76f, 0.025f, 0.015f, 0.975f, wide ? 0.20f : 0.13f);
+            note.alignment = TextAlignmentOptions.MidlineLeft;
+        }
+
+        private static void BuildPresetButtons(RectTransform section, TMP_FontAsset fontAsset, float font, bool wide)
+        {
+            for (int i = 0; i < Presets.Length; i++)
+            {
+                int mode = i - 1;
+                float left = wide ? 0.025f + i * 0.24f : 0.025f + i % 2 * 0.48f;
+                float top = wide ? 0.76f : i < 2 ? 0.78f : 0.62f;
+                float height = wide ? 0.22f : 0.14f;
+                Presets[i] = MakeButton(section, fontAsset, PresetNames[i], font * 0.91f,
+                    left, top - height, left + (wide ? 0.23f : 0.465f), top, () => SelectPreset(mode), out var label);
+                PresetDots[i] = AddRadio(Presets[i], label, font);
+            }
+        }
+
+        private static void BuildActionButtons(RectTransform section, TMP_FontAsset fontAsset, float font, bool wide)
+        {
+            _hud = MakeButton(section, fontAsset, "", font * 0.87f, 0.025f, wide ? 0.29f : 0.30f,
+                wide ? 0.415f : 0.975f, wide ? 0.49f : 0.44f, GraphicsEnhancer.ToggleHud, out _hudLabel);
+            _hudDot = AddRadio(_hud, _hudLabel, font);
+            _test = MakeButton(section, fontAsset, "", font * 0.87f, wide ? 0.425f : 0.025f,
+                wide ? 0.29f : 0.14f, wide ? 0.695f : 0.49f, wide ? 0.49f : 0.28f, QueueBenchmark, out _testLabel);
+            _report = MakeButton(section, fontAsset, "Ver relatório", font * 0.87f, wide ? 0.705f : 0.505f,
+                wide ? 0.29f : 0.14f, 0.975f, wide ? 0.49f : 0.28f, GraphicsEnhancer.ShowBenchmarkReport, out _);
+        }
+
+        private static Sprite SolidSprite()
+        {
+            if (_solidSprite == null)
+            {
+                var texture = Texture2D.whiteTexture;
+                _solidSprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                _solidSprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            }
+            return _solidSprite;
+        }
+
+        private static Sprite CircleSprite()
+        {
+            if (_circleSprite != null) return _circleSprite;
+            const int Size = 32;
+            var pixels = new Color32[Size * Size];
+            for (int y = 0; y < Size; y++)
+                for (int x = 0; x < Size; x++)
+                {
+                    float dx = x + 0.5f - Size * 0.5f;
+                    float dy = y + 0.5f - Size * 0.5f;
+                    byte alpha = (byte)(Mathf.Clamp01(Size * 0.5f - Mathf.Sqrt(dx * dx + dy * dy)) * 255f);
+                    pixels[y * Size + x] = new Color32(255, 255, 255, alpha);
+                }
+            var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, false)
+            { filterMode = FilterMode.Bilinear, hideFlags = HideFlags.DontUnloadUnusedAsset };
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            _circleSprite = Sprite.Create(texture, new Rect(0, 0, Size, Size), new Vector2(0.5f, 0.5f));
+            _circleSprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            return _circleSprite;
+        }
+
+        private static Image AddImage(RectTransform rect, Sprite sprite, Color color, bool raycast)
+        {
+            var image = rect.gameObject.AddComponent<Image>();
+            image.sprite = sprite;
+            image.color = color;
+            image.raycastTarget = raycast;
+            return image;
+        }
+
+        private static Image AddRadio(Button button, TMP_Text label, float font)
+        {
+            var marker = NewRect("RadioBorder", button.transform);
+            marker.anchorMin = marker.anchorMax = new Vector2(0f, 0.5f);
+            marker.sizeDelta = Vector2.one * (font * 1.05f);
+            marker.anchoredPosition = new Vector2(font * 0.92f, 0f);
+            AddImage(marker, CircleSprite(), BorderColor, false);
+
+            var inner = NewRect("RadioInner", marker);
+            Anchor(inner, 0.13f, 0.13f, 0.87f, 0.87f);
+            AddImage(inner, CircleSprite(), new Color32(247, 237, 211, 255), false);
+
+            var dot = NewRect("RadioSelected", inner);
+            Anchor(dot, 0.19f, 0.19f, 0.81f, 0.81f);
+            var selected = AddImage(dot, CircleSprite(), SelectedBorder, false);
+            selected.enabled = false;
+
+            var labelRect = label.rectTransform;
+            labelRect.anchorMin = Vector2.zero;
+            labelRect.anchorMax = Vector2.one;
+            labelRect.offsetMin = new Vector2(font * 1.8f, 1f);
+            labelRect.offsetMax = new Vector2(-font * 0.35f, -1f);
+            label.alignment = TextAlignmentOptions.MidlineLeft;
+            return selected;
         }
 
         private static RectTransform NewRect(string name, Transform parent)
@@ -268,10 +381,17 @@ namespace Ro3Emu.ClientHooks
         {
             var rect = NewRect("Button", parent);
             Anchor(rect, left, bottom, right, top);
-            var image = rect.gameObject.AddComponent<Image>();
-            image.color = Color.white;
+            // The border remains visible even when the selectable tint is disabled.
+            // Explicit sprites keep both layers drawable on the client's CanvasRenderer.
+            AddImage(rect, SolidSprite(), BorderColor, true);
+            var fillRect = NewRect("Fill", rect);
+            Anchor(fillRect, 0f, 0f, 1f, 1f);
+            float inset = Mathf.Max(1f, size * 0.085f);
+            fillRect.offsetMin = new Vector2(inset, inset);
+            fillRect.offsetMax = new Vector2(-inset, -inset);
+            var fill = AddImage(fillRect, SolidSprite(), Color.white, false);
             var button = rect.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
+            button.targetGraphic = fill;
             button.transition = Selectable.Transition.ColorTint;
             Tint(button, false);
             button.onClick.AddListener(() => Execute(action));
@@ -284,12 +404,16 @@ namespace Ro3Emu.ClientHooks
             Color normal = selected ? SelectedColor : ButtonColor;
             var colors = button.colors;
             colors.normalColor = normal;
-            colors.highlightedColor = normal * 1.18f;
-            colors.pressedColor = normal * 0.82f;
+            colors.highlightedColor = HoverColor;
+            colors.pressedColor = PressedColor;
             colors.selectedColor = normal;
-            colors.disabledColor = new Color(0.16f, 0.18f, 0.21f, 0.9f);
+            colors.disabledColor = DisabledColor;
             colors.colorMultiplier = 1f;
-            button.colors = colors;
+            if (!button.colors.Equals(colors)) button.colors = colors;
+            var border = button.GetComponent<Image>();
+            if (border != null) border.color = selected ? SelectedBorder : BorderColor;
+            var label = button.GetComponentInChildren<TMP_Text>(true);
+            if (label != null) label.color = button.interactable ? TextColor : DisabledText;
         }
 
         private static void Execute(Action action)
@@ -353,12 +477,18 @@ namespace Ro3Emu.ClientHooks
             {
                 Presets[i].interactable = !busy;
                 Tint(Presets[i], selected == i);
+                PresetDots[i].enabled = selected == i;
             }
             _hud.interactable = enabled && !busy;
-            _hudLabel.text = "Monitor de FPS: " + (enabled && GraphicsEnhancer.IsHudVisible ? "Ativado" : "Desativado");
+            bool hudOn = enabled && GraphicsEnhancer.IsHudVisible;
+            _hudLabel.text = "Monitor de FPS: " + (hudOn ? "Ativado" : "Desativado");
+            _hudDot.enabled = hudOn;
+            Tint(_hud, hudOn);
             _test.interactable = enabled && !busy;
             _testLabel.text = _queued ? "Cancelar teste" : "Testar desempenho";
             _report.interactable = GraphicsEnhancer.HasBenchmarkReport && !busy;
+            Tint(_test, _queued);
+            Tint(_report, false);
         }
 
         private static void Detach()
