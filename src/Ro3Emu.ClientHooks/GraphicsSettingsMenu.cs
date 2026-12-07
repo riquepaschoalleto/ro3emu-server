@@ -103,7 +103,7 @@ namespace Ro3Emu.ClientHooks
         private static bool Has(string value, params string[] words)
         {
             foreach (string word in words)
-                if (value.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (value.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
 
