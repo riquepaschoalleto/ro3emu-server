@@ -114,3 +114,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\INICIAR_RO3_TESTE
 ```
 
 Atualizar o código antes de usar o modo novo. Compila os quatro projetos, registra SHA do código e SHA256 da DLL compilada, roda Ro3Emu.Tests e Ro3Emu.Setup.Tests com Category!=Slow e RO3EMU_NO_CLIENT_DATA=1. Testes podem criar servidores temporários com dados sintéticos, não o servidor do jogo. Resultados JSON e TRX ficam em RO3Emu-TESTE\validation-results. Não confundir hash compilado com DLL carregada; testes in-game continuam separados. Não publicar logs/relatórios privados no GitHub.
+
+### Reteste direcionado — 08/12/2026
+
+O usuário enviou saída do PowerShell: 5 testes executados, 5 aprovados, 0 falhas, 0 ignorados, 8,7 s; relatório `reteste.trx` separado do `server.trx` original. Não houve alteração do código nem recompilação para o reteste. Resultado acumulado: todos os 1.937 casos executados passaram ao menos uma vez; 1.814 ignorados não foram validados. Não equivale a uma execução integral sem falhas. Causa das falhas intermitentes não confirmada. Não alterar testes, limites ou código de produção sem reprodução. A suíte Setup não foi executada na primeira tentativa e permanece pendente.
+
+Regra de validação proporcional: ajustes visuais exigem compilação do módulo e teste visual; correções pontuais exigem build e testes direcionados; integrações amplas do DEV exigem regressão ampla. Preservar relatórios originais e retestar apenas falhas inicialmente; não mascarar falhas ou declarar sucesso integral a partir de reteste seletivo.
