@@ -437,7 +437,9 @@ public sealed partial class SkillCastingService
         finally { if (_landingShownHit.TryGetValue(s, out var current) && ReferenceEquals(current, landing)) _landingShownHit.Remove(s); }
     }
 
-    private readonly Dictionary<GameSession, Task> _landingShownHit = [];
+    private static readonly SessionSlot<Task> LandingShownHitSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Task> _landingShownHit = new(LandingShownHitSlot);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A shown hit landed before role {Role}'s next cast failed")]
     private static partial void LogShownHitFailed(ILogger logger, Exception exception, long role);
@@ -461,7 +463,7 @@ public sealed partial class SkillCastingService
         return _skills.Level(s.Progress!, (int)GameData.Int(row, "_iSkillID")) >= GameData.Int(row, "_iLevel");
     }
 
-    internal MonsterUnit? FindMonster(long sceneId, long uid) => _world.Map(sceneId).WithUid(uid).OfType<MonsterUnit>().FirstOrDefault(m => !m.Dead);
+    internal MonsterUnit? FindMonster(long sceneId, long uid) => _world.TryMap(sceneId)?.WithUid(uid).OfType<MonsterUnit>().FirstOrDefault(m => !m.Dead);
     internal GameSession? FindPlayer(GameSession s, long uid, bool dead = false) => _world.PlayersIn(s.WorldScene).FirstOrDefault(p => p.Role?.Id == uid && p.Dead == dead);
     internal static bool Finite(Vec3 p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z);
     internal static float Distance(Vec3 a, Vec3 b) => MonsterService.Distance(a.X, a.Z, b.X, b.Z);
@@ -1006,7 +1008,8 @@ public sealed partial class SkillCastingService
     }
 
     /// <summary>A skill row the server casts for the player on its next walk (Swift Warg after Warg Strike or Warg Hunt, TalentProcs).</summary>
-    private readonly ConditionalWeakTable<GameSession, StrongBox<int>> _castOnNextWalk = [];
+    private static readonly SessionSlot<StrongBox<int>> CastOnNextWalkSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<StrongBox<int>> _castOnNextWalk = new(CastOnNextWalkSlot);
 
     internal void CastOnNextWalk(GameSession s, int row) => _castOnNextWalk.AddOrUpdate(s, new(row));
 

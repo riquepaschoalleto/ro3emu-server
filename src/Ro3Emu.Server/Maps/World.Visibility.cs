@@ -14,6 +14,7 @@ public sealed partial class World
 
     internal async Task RefreshVisibilityAsync(GameSession changed)
     {
+        TouchIndexed(changed);
         var hold = await HoldAsync(changed);
         try
         {
@@ -21,7 +22,7 @@ public sealed partial class World
             var enters = new List<(GameSession Viewer, GameSession Subject)>();
             lock (_sync)
             {
-                if (!_cells.ContainsKey(changed)) return;
+                if (changed.AoiIndexed == null) return;
                 var viewers = NearLocked(changed.WorldScene, changed.Position.X, changed.Position.Z)
                     .Concat(changed.Observers).Append(changed).Distinct().ToArray();
                 foreach (var viewer in viewers)
@@ -41,13 +42,14 @@ public sealed partial class World
     /// reloads fields that only travel in <see cref="Romsg.EntityBase"/> (such as <c>guildId</c>).</summary>
     internal async Task ReshowPlayerAsync(GameSession subject)
     {
+        TouchIndexed(subject);
         var hold = await HoldAsync(subject);
         try
         {
             GameSession[] viewers;
             lock (_sync)
             {
-                if (!_cells.ContainsKey(subject) || subject.Observers.Count == 0) return;
+                if (subject.AoiIndexed == null || subject.Observers.Count == 0) return;
                 viewers = [.. subject.Observers];
             }
             foreach (var viewer in viewers)
@@ -74,15 +76,16 @@ public sealed partial class World
     {
         var placed = new HashSet<GameSession>();
         if (moves.Count == 0) return placed;
+        loop.Shards?.TouchMap(worldScene, "world");
         var hold = await HoldSceneAsync(worldScene);
         try
         {
             lock (_sync)
             {
-                if (_scenes.TryGetValue(worldScene, out var members) && members.Exists(member => member.ReceivesMessages)) return placed;
+                if (_aoi.TryGetValue(worldScene, out var aoi) && aoi.Members.Exists(member => member.ReceivesMessages)) return placed;
                 foreach (var (session, at, dir) in moves)
                 {
-                    if (session.WorldScene != worldScene || session.Observers.Count != 0 || !_cells.ContainsKey(session)) continue;
+                    if (session.WorldScene != worldScene || session.Observers.Count != 0 || session.AoiIndexed?.WorldScene != worldScene) continue;
                     session.Position = new Vec3 { X = at.X, Y = at.Y, Z = at.Z };
                     session.Face = at.Face;
                     var state = session.WorldState;

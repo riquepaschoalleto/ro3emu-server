@@ -28,28 +28,43 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     internal long NowSec => Clock.GetUtcNow().ToUnixTimeSeconds();
     internal DateTime UtcNow => Clock.GetUtcNow().UtcDateTime;
 
-    /// <summary>Gets the service-owned state attached to this session for <paramref name="slot"/>, or null.</summary>
-    public T? GetSlot<T>(SessionSlot<T> slot) where T : class =>
-        (uint)slot.Index < (uint)_slots.Length ? (T?)_slots[slot.Index] : null;
+    /// <summary>
+    /// Gets the service-owned state attached to this session for <paramref name="slot"/>, or null. A slot holds state of
+    /// the loop that owns the session (stage E1 counts each access, <see cref="LoopShards"/>).
+    /// </summary>
+    public T? GetSlot<T>(SessionSlot<T> slot) where T : class
+    {
+        Shards?.Touch(this, "slot");
+        var slots = _slots;
+        return (uint)slot.Index < (uint)slots.Length ? (T?)slots[slot.Index] : null;
+    }
 
     /// <summary>Gets or creates the service-owned state attached to this session for <paramref name="slot"/>.</summary>
     public T GetOrCreateSlot<T>(SessionSlot<T> slot) where T : class, new()
     {
-        if ((uint)slot.Index < (uint)_slots.Length && _slots[slot.Index] is T existing) return existing;
+        Shards?.Touch(this, "slot");
+        var slots = _slots;
+        if ((uint)slot.Index < (uint)slots.Length && slots[slot.Index] is T existing) return existing;
         var created = new T();
-        SetSlot(slot, created);
+        WriteSlot(slot.Index, created);
         return created;
     }
 
     /// <summary>Attaches or clears service-owned state on this session for <paramref name="slot"/>.</summary>
     public void SetSlot<T>(SessionSlot<T> slot, T? value) where T : class
     {
-        if (slot.Index >= _slots.Length)
+        Shards?.Touch(this, "slot");
+        WriteSlot(slot.Index, value);
+    }
+
+    private void WriteSlot(int index, object? value)
+    {
+        if (index >= _slots.Length)
         {
             if (value == null) return;
-            Array.Resize(ref _slots, Math.Max(slot.Index + 1, _slots.Length == 0 ? 8 : _slots.Length * 2));
+            Array.Resize(ref _slots, Math.Max(index + 1, _slots.Length == 0 ? 8 : _slots.Length * 2));
         }
-        _slots[slot.Index] = value;
+        _slots[index] = value;
     }
 
     /// <summary>The current game transport. A silent reconnect (ReconnectService) swaps it on the loop; frames and
@@ -111,6 +126,8 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         }
     }
     public Ownership.OwnerRegistry? Owners { get; internal set; }
+    /// <summary>Stage E1 accounting (<see cref="LoopShards"/>); null while it is off.</summary>
+    internal LoopShards? Shards { get; set; }
     public Ownership.RoleOwner? Owner { get; internal set; }
     public Ownership.AttachmentLease? Attachment { get; internal set; }
     // Cleanup may run after a selection bound a role but before its per-role loaders finished.
@@ -120,6 +137,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     internal void ClearRoleLoadState()
     {
         RolePositionReady = false;
+        Combat.RegenSlot = long.MinValue;
         GuildOnlinePublished = false;
         Progress = null;
         Guild = null; Tasks = null;
@@ -173,6 +191,19 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             : Ro3Emu.Server.Maps.RuntimeMapKey.Private(SceneEntry, InstanceId);
     public long WorldScene => RuntimeMap.WorldScene;
 
+    /// <summary>
+    /// Stage E1.4: the loop a role's handover runs on, fixed when the handover begins (<see cref="LoopShards"/>). Its
+    /// cleanup takes the session off its map (the line released, the instance closed), but the session stays with its
+    /// map's loop until the role is detached.
+    /// </summary>
+    internal int? HandoverShard { get; set; }
+
+    /// <summary>
+    /// Stage E1.4: the loop of the map the role is arriving on while the scene entry prepares it there (the scene fields,
+    /// the map's monsters, PlayerEntering, 70010), a login's first scene included (the role is still loading then).
+    /// </summary>
+    internal int? ArrivalShard { get; set; }
+
     /// <summary>One outstanding 70010/30005 handoff. Generation fences continuations; the wire has no nonce.</summary>
     public long SceneGeneration { get; set; }
     public SceneHandoff? Handoff { get; set; }
@@ -197,6 +228,9 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     public bool Dead { get; set; }
     /// <summary>One process run and dead-to-alive cycle identify retries of the same paid revival.</summary>
     internal string? ReviveDeathSource { get; set; }
+    /// <summary>The death publication and revive claim reservations (created with the session, never replaced, so its
+    /// lock is the same for every caller on any thread).</summary>
+    internal PlayerRevival Revival { get; } = new();
 
     /// <summary>The running auto-attack (CombatService). Its target lists this session in MonsterUnit.Attackers, so a kill
     /// ends the loops aimed at it without scanning every session (SessionRegistry.AttackersOf).</summary>
@@ -278,7 +312,11 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         set
         {
             _sceneLoading = value;
-            if (value) WorldState.SelfPending = true;
+            if (value)
+            {
+                WorldState.SelfPending = true;
+                Carry = null;
+            }
         }
     }
 
@@ -305,6 +343,15 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         WorldState.PreviousPosition = start.Clone();
         Position = end.Clone();
         Carry = new SkillCarry(start.Clone(), end.Clone(), nowMs, nowMs + Math.Max(1, moveMs));
+    }
+
+    internal void ClearCarry() => Carry = null;
+
+    /// <summary>Drops <see cref="Carry"/> when a relocation supersedes its landing, while keeping late-walk protection
+    /// for a walk-check snap that merely reaffirms the skill's landing point.</summary>
+    internal void ClearCarryIfSuperseded(Romsg.Vec3 destination, float tolerance)
+    {
+        if (Carry is { } carry && !carry.AtEnd(destination, tolerance)) Carry = null;
     }
 
     /// <summary>The game message budgets of this connection (GameMessageHandler.WithinRate).</summary>
@@ -408,6 +455,13 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     /// <summary>Most other players this client shows: its 30005 / 30007 viewMaxCount, clamped to 1..149.</summary>
     public int ViewLimit { get; set; } = Maps.World.MaxViewLimit;
 
+    /// <summary>The map whose players list holds this one (World.JoinAsync), guarded by World's lock.</summary>
+    internal Maps.SceneAoi? AoiMember { get; set; }
+
+    /// <summary>The map whose AOI grid holds this one, and the cell, guarded by World's lock.</summary>
+    internal Maps.SceneAoi? AoiIndexed { get; set; }
+    internal (int X, int Z) AoiCell { get; set; }
+
     /// <summary>Server units (monsters...) this client currently shows.</summary>
     public HashSet<Maps.WorldUnit> VisibleUnits { get; } = [];
 
@@ -418,6 +472,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         var writer = new MessagePackWriter(buffer);
         foreach (var arg in args) MessagePackSerializer.Serialize(arg?.GetType() ?? typeof(object), ref writer, arg);
         writer.Flush();
+        Shards?.Touch(this, "send");
         traffic?.Rpc(Account, "s2c-rpc", method, () => string.Join(", ", args.Select(a => a?.ToString() ?? "nil")));
         return Channel.SendAsync(GameGateServer.EntityMessageOut, new EntityMessage
         {
@@ -447,6 +502,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             DeferPrepared(notices, prepared);
             return Task.CompletedTask;
         }
+        Shards?.Touch(this, "send");
         traffic?.ServerToClient(Account, prepared.MsgId, prepared.Type, prepared.BodyMemory);
         Diagnostics.MessageCoverage.Outbound(prepared.MsgId);
         using var measurement = Channel.Metrics?.Outgoing(prepared.MsgId, prepared.BodyLength);
@@ -474,6 +530,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             DeferEntityFrame(notices, msgId, frame, bodyLength);
             return Task.CompletedTask;
         }
+        Shards?.Touch(this, "send");
         Diagnostics.MessageCoverage.Outbound(msgId);
         using var measurement = Channel.Metrics?.Outgoing(msgId, bodyLength);
         return Channel.SendFrameAsync(frame);

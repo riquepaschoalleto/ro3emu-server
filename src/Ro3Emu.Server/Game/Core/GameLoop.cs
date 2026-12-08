@@ -132,6 +132,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public long NowSec => _time.GetUtcNow().ToUnixTimeSeconds();
 
     internal Ownership.OwnerRegistry? Owners { get; set; }
+
+    /// <summary>Stage E1 accounting: posts and timers keep the shard of the work that queued them.</summary>
+    internal LoopShards? Shards { get; set; }
     /// <summary>Admitted work older than this is reported once as stuck, connections excepted (inferred; server tuning).</summary>
     internal TimeSpan StuckWorkAge { get; set; } = TimeSpan.FromSeconds(30);
     // Actual executing callback capability, not an AsyncLocal inherited by detached work.
@@ -184,28 +187,45 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                 // A stopped loop never ticks this list again. Test phase and ordinary admission
                 // together so shutdown cannot begin between them.
                 if (_phase != GameLoopPhase.Accepting) return false;
-                Post(() => { _tickers.Remove(ticker); _tickersSnapshot = [.. _tickers]; onRemoved?.Invoke(); return Task.CompletedTask; });
+                Post(() => { RemoveTicker(ticker); onRemoved?.Invoke(); return Task.CompletedTask; });
                 return true;
             }
         }
-        _tickers.Remove(ticker);
-        _tickersSnapshot = [.. _tickers];
+        RemoveTicker(ticker);
         onRemoved?.Invoke();
         return true;
     }
 
+    private void RemoveTicker(IGameTicker ticker)
+    {
+        _tickers.Remove(ticker);
+        _tickersSnapshot = [.. _tickers];
+        if (ticker is IShardTicker shardTicker) _shardTickerDue.Remove(shardTicker);
+    }
+
     /// <summary>Runs work on the loop after a delay (hit moments, corpse removal, respawns). Call from the loop.</summary>
-    public void Schedule(TimeSpan delay, Func<Task> work)
+    public void Schedule(TimeSpan delay, Func<Task> work) => ScheduleCore(delay, work, bind: true);
+
+    /// <summary>
+    /// <paramref name="bind"/> keeps the queueing work's logical loop (<see cref="LoopShards.Bind"/>); work that already
+    /// picks its own loop when it runs passes false, so it is not wrapped twice.
+    /// </summary>
+    private void ScheduleCore(TimeSpan delay, Func<Task> work, bool bind)
     {
         if (Phase != GameLoopPhase.Accepting) return;
+        if (bind && Shards != null) work = Shards.Bind(work);
         if (IsOnLoop || !_thread.IsAlive) _timers.Enqueue(work, (Now + delay, ++_timerSeq));
-        else Post(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; });
+        else PostCore(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; }, bind: false);
     }
 
     /// <summary>Queues work on the loop without waiting for it.</summary>
-    public void Post(Func<Task> work)
+    public void Post(Func<Task> work) => PostCore(work, bind: true);
+
+    /// <summary><see cref="ScheduleCore"/>'s <paramref name="bind"/> for queued work.</summary>
+    private void PostCore(Func<Task> work, bool bind, string name = "post")
     {
-        if (!TryAdmit("post", cleanup: false, out var permit))
+        if (bind && Shards != null) work = Shards.Bind(work);
+        if (!TryAdmit(name, cleanup: false, out var permit))
             throw new InvalidOperationException("Game loop ordinary work admission is closed or full.");
         permit.Work = work;
         EnqueueAdmitted(_ => _ = RunGuarded(work, permit), null, permit);
@@ -583,6 +603,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         LogRealmPriorityStoodAside(_log, Ownership.ReservationCoordinator.StallGrace.TotalSeconds, Owners.LongHeld(TimeSpan.Zero));
                     long tickerStart = Stopwatch.GetTimestamp();
                     TickSerial++;
+                    // Each ticker's failure is caught below, so the pass always ends here (the shard views' cache).
+                    _inTickerPass = true;
                     foreach (var ticker in Phase == GameLoopPhase.Accepting ? _tickersSnapshot : [])
                     {
                         if (!TryAdmit("ticker " + ticker.GetType().Name, cleanup: false, out var tickerPermit)) break;
@@ -602,6 +624,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         }
                         _metrics?.RecordTicker(ticker.GetType().Name, Stopwatch.GetElapsedTime(one).TotalMilliseconds);
                     }
+                    _inTickerPass = false;
                     try { ReportStuckWork(now); }
                     catch (Exception e) { LogStuckReportFailed(_log, e); }
                     long finished = Stopwatch.GetTimestamp();

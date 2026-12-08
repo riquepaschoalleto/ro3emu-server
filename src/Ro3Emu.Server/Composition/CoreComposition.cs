@@ -78,7 +78,14 @@ internal static partial class CoreComposition
         services.AddSingleton<WorldInteractionService>();
         services.AddSingleton<GmCommands>();
         services.AddSingleton<GameData>();
-        services.AddSingleton<SessionRegistry>();
+        services.AddSingleton<LoopShards>();
+        // The loop builds its per-loop session views (IShardTicker) from the registry; the registry cannot take the loop.
+        services.AddSingleton(sp =>
+        {
+            var sessions = ActivatorUtilities.CreateInstance<SessionRegistry>(sp);
+            sp.GetRequiredService<GameLoop>().ShardSessions = sessions.All;
+            return sessions;
+        });
         services.AddSingleton<GateAuthRegistry>();
         services.AddSingleton<ReconnectService>();
         // A singleton too: the panel's server control lists backups and makes one on demand.

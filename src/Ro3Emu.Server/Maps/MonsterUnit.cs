@@ -64,6 +64,9 @@ public class MonsterUnit : WorldUnit
     public Dictionary<Game.GameSession, ThreatRecord> ThreatTable { get; } = [];
     /// <summary>The sessions whose auto-attack (GameSession.Attack) targets it, kept by that property's setter.</summary>
     internal HashSet<Game.GameSession> Attackers { get; } = [];
+    /// <summary>The loop whose surround table holds its slot (MonsterService.Surround), -1 for none: the release goes to
+    /// that table without looking the map up (a closed room's map must not be placed again).</summary>
+    internal int SurroundShard { get; set; } = -1;
     /// <summary>Its kind's stats; GmSetEntityAttr swaps in a changed copy for this one unit.</summary>
     public required MonsterTemplate Template { get; set; }
     /// <summary>Instance-specific final outgoing damage rate; 10000 leaves field and dungeon monsters unchanged.</summary>
@@ -83,6 +86,10 @@ public class MonsterUnit : WorldUnit
     internal bool DeathDurable { get; set; }
     internal long StagedLethalDamage { get; set; }
     internal bool KillObserversStarted { get; set; }
+    /// <summary>1 once the observers after the lethal hit's publication started (CombatService.FinalizeLethalPublicationAsync).</summary>
+    internal int LethalPublicationStarted;
+    /// <summary>The roles whose hits count for its kill's quest credit (TaskObjectives), until the kill takes them.</summary>
+    internal HashSet<long>? TaskParticipants { get; set; }
 
     /// <summary>Temporary strongest movement slow (basis points), with an absolute server-millisecond expiry.</summary>
     public int SlowMovementBp { get; set; }
