@@ -2,14 +2,27 @@
 # Uso: powershell -ExecutionPolicy Bypass -File "D:\PROJETOS\RO3\RO3Emu-Codigo\scripts\INICIAR_RO3_TESTE_WEB.ps1"
 # Opcional: -ContaGM NOME_DA_CONTA (login da conta, nao nome do personagem).
 # -SomenteValidar compila e roda testes sinteticos; nao inicia jogo/servidor de TESTE nem altera o banco.
+# -Suite Servidor ou Setup seleciona apenas uma suite, sem compilar os quatro projetos do iniciador.
+# -FiltroTeste permite uma selecao especifica dentro de uma unica suite.
 param(
     [string]$BaseDir = 'D:\PROJETOS\RO3',
     [string]$ContaGM,
     [ValidateSet('dev/ro3-stabilization', 'integration/upstream-642-20261128', 'integration/upstream-732-20261129')]
     [string]$Branch = 'integration/upstream-732-20261129',
-    [switch]$SomenteValidar
+    [switch]$SomenteValidar,
+    [ValidateSet('Todas', 'Servidor', 'Setup')]
+    [string]$Suite = 'Todas',
+    [string]$FiltroTeste
 )
 $ErrorActionPreference = 'Stop'
+
+if (!$SomenteValidar -and ($Suite -ne 'Todas' -or ![string]::IsNullOrWhiteSpace($FiltroTeste))) {
+    throw 'Suite e FiltroTeste exigem -SomenteValidar.'
+}
+if ($Suite -eq 'Todas' -and ![string]::IsNullOrWhiteSpace($FiltroTeste)) {
+    throw 'FiltroTeste exige uma suite especifica: Servidor ou Setup.'
+}
+$validacaoDirecionada = $SomenteValidar -and $Suite -ne 'Todas'
 
 $repo = Join-Path $BaseDir 'RO3Emu-Codigo'
 $cliente = Join-Path $BaseDir 'ROO_PC-TESTE'
@@ -87,22 +100,26 @@ if (!$SomenteValidar -and (Test-Path -LiteralPath $db -PathType Leaf)) {
 }
 
 $env:RO3_CLIENT_DIR = $cliente
-Write-Host 'Compilando servidor + painel web + cliente + exportador...' -ForegroundColor Cyan
-Push-Location -LiteralPath $repo
-try {
-    foreach ($project in @('Ro3Emu.Server','Ro3Emu.ClientHooks','Ro3Emu.Loc','Ro3Emu.Setup')) {
-        $args = @('build', (Join-Path $repo "src\$project"), '-c','Release','-v','q','--nologo')
-        if ($project -in @('Ro3Emu.ClientHooks','Ro3Emu.Loc')) {
-            $args += "-p:ClientManaged=$managed"
+if (!$validacaoDirecionada) {
+    Write-Host 'Compilando servidor + painel web + cliente + exportador...' -ForegroundColor Cyan
+    Push-Location -LiteralPath $repo
+    try {
+        foreach ($project in @('Ro3Emu.Server','Ro3Emu.ClientHooks','Ro3Emu.Loc','Ro3Emu.Setup')) {
+            $args = @('build', (Join-Path $repo "src\$project"), '-c','Release','-v','q','--nologo')
+            if ($project -in @('Ro3Emu.ClientHooks','Ro3Emu.Loc')) {
+                $args += "-p:ClientManaged=$managed"
+            }
+            & dotnet @args
+            VerifyExit "Build $project"
         }
-        & dotnet @args
-        VerifyExit "Build $project"
+    } finally {
+        Pop-Location
     }
-} finally {
-    Pop-Location
-}
-if (!(Test-Path -LiteralPath $executable -PathType Leaf)) {
-    throw "Executavel do gerenciador compilado nao encontrado: $executable"
+    if (!(Test-Path -LiteralPath $executable -PathType Leaf)) {
+        throw "Executavel do gerenciador compilado nao encontrado: $executable"
+    }
+} else {
+    Write-Host "Validacao direcionada: somente $Suite e suas dependencias serao compiladas pelo dotnet test." -ForegroundColor Cyan
 }
 
 if ($SomenteValidar) {
@@ -112,14 +129,18 @@ if ($SomenteValidar) {
     $sha = (& git -C $repo rev-parse HEAD).Trim()
     VerifyExit 'Identificacao do commit'
     $hooksDll = Join-Path $repo 'src\Ro3Emu.ClientHooks\bin\Release\netstandard2.1\Ro3Emu.ClientHooks.dll'
+    $filter = 'Category!=Slow'
+    if (![string]::IsNullOrWhiteSpace($FiltroTeste)) { $filter = "($filter)&($FiltroTeste)" }
     $receipt = [ordered]@{
         Commit = $sha
         Upstream = $upstream
         Branch = $Branch
-        Compilacao = 'Concluida'
-        ClientHooksSHA256 = (Get-FileHash -LiteralPath $hooksDll -Algorithm SHA256).Hash
-        TestesServidor = 'Pendente'
-        TestesSetup = 'Pendente'
+        Compilacao = $(if ($validacaoDirecionada) { 'Somente dependencias da suite; resultado nos testes' } else { 'Quatro projetos concluidos' })
+        ClientHooksSHA256 = $(if (!$validacaoDirecionada) { (Get-FileHash -LiteralPath $hooksDll -Algorithm SHA256).Hash } else { $null })
+        Suite = $Suite
+        Filtro = $filter
+        TestesServidor = $(if ($Suite -eq 'Setup') { 'Nao selecionado' } else { 'Pendente' })
+        TestesSetup = $(if ($Suite -eq 'Servidor') { 'Nao selecionado' } else { 'Pendente' })
         Inicializacao = 'Nao executada'
         BancoTeste = 'Nao migrado por este comando'
     }
@@ -127,23 +148,48 @@ if ($SomenteValidar) {
     $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptFile -Encoding UTF8
     $oldNoClientData = $env:RO3EMU_NO_CLIENT_DATA
     $env:RO3EMU_NO_CLIENT_DATA = '1'
+    $suites = @(
+        @{ Name = 'Servidor'; Project = 'Ro3Emu.Tests'; Key = 'TestesServidor'; Report = 'server.trx' },
+        @{ Name = 'Setup'; Project = 'Ro3Emu.Setup.Tests'; Key = 'TestesSetup'; Report = 'setup.trx' }
+    ) | Where-Object { $Suite -eq 'Todas' -or $_.Name -eq $Suite }
+    $failedSuites = @()
     Push-Location -LiteralPath $repo
     try {
-        foreach ($suite in @(
-            @{ Project = 'Ro3Emu.Tests'; Key = 'TestesServidor'; Report = 'server.trx' },
-            @{ Project = 'Ro3Emu.Setup.Tests'; Key = 'TestesSetup'; Report = 'setup.trx' }
-        )) {
-            $receipt[$suite.Key] = 'Em execucao'
+        foreach ($entry in $suites) {
+            $receipt[$entry.Key] = 'Em execucao'
             $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptFile -Encoding UTF8
-            & dotnet test (Join-Path $repo ("tests\" + $suite.Project)) -c Release --nologo --filter 'Category!=Slow' --logger ("trx;LogFileName=" + $suite.Report) --results-directory $resultDir
+            & dotnet test (Join-Path $repo ("tests\" + $entry.Project)) -c Release --nologo --filter $filter --logger ("trx;LogFileName=" + $entry.Report) --results-directory $resultDir
             $testExit = $LASTEXITCODE
-            $receipt[$suite.Key] = if ($testExit -eq 0) { 'Concluido sem erro' } else { "Falhou (exit code $testExit)" }
+            $reportPath = Join-Path $resultDir $entry.Report
+            $executed = 0
+            $failed = 0
+            if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+                [xml]$trx = Get-Content -LiteralPath $reportPath -Raw
+                $counters = $trx.SelectSingleNode("//*[local-name()='ResultSummary']/*[local-name()='Counters']")
+                if ($counters) {
+                    $executed = [int]$counters.GetAttribute('executed')
+                    $failed = [int]$counters.GetAttribute('failed')
+                }
+            }
+            $receipt[$entry.Key] = if ($testExit -ne 0 -or $failed -gt 0) {
+                "Falhou (exit code $testExit; falhas no TRX: $failed)"
+            } elseif ($executed -eq 0) {
+                'Inconclusivo: nenhum teste executado ou TRX ausente'
+            } else {
+                "Concluido sem erro ($executed executados)"
+            }
             $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptFile -Encoding UTF8
-            if ($testExit -ne 0) { throw "Testes $($suite.Project) falharam. Relatorios: $resultDir" }
+            if ($testExit -ne 0 -or $failed -gt 0 -or $executed -eq 0) {
+                $failedSuites += $entry.Name
+                Write-Warning "$($entry.Name): $($receipt[$entry.Key]). Continuando as suites selecionadas."
+            }
         }
     } finally {
         Pop-Location
         $env:RO3EMU_NO_CLIENT_DATA = $oldNoClientData
+    }
+    if ($failedSuites.Count -gt 0) {
+        throw "Validacao com falhas ou inconclusiva: $($failedSuites -join ', '). Relatorios: $resultDir"
     }
     Write-Host "Validacao automatizada concluida. Relatorios: $resultDir" -ForegroundColor Green
     Write-Host "Nenhum jogo ou servidor de TESTE iniciado. Validacao in-game e instalacao de DLLs nao realizadas." -ForegroundColor Cyan
