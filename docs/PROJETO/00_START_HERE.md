@@ -1,7 +1,15 @@
 # RAGNAROK 3 / RO3Emu — START HERE
 
-**Última atualização do registro:** 22/10/2026  
-**Situação:** cliente e servidor local comprovadamente funcionando. Após executar o script de compilação, o usuário exibiu **capturas do jogo de teste aberto**, com melhora aparente do dano na tecla 1 e na Rajada de Flechas; **o SHA do binário carregado ainda não foi confirmado por log**. Persistem spam de animações nas teclas 1/4 e relatos de cooldown visual ausente em outras skills. Veja `02_BUGS_E_CODIGO.md`. Fork público e branch `dev/ro3-stabilization` ativos.
+**Última atualização do registro:** 08/12/2026
+
+## Estado atual — 08/12/2026 (prevalece sobre registros históricos)
+
+- Fork: `riquepaschoalleto/ro3emu-server`; origem: `aethai/ro3emu-server`. A `main` do fork é espelho do DEV. A branch ativa de trabalho é **`integration/upstream-732-20261129`**; `dev/ro3-stabilization` e as branches anteriores ficam preservadas.
+- Base oficial: PR #958, `6bb72e23ca47d7fa9077f060b42dca0cca5d6b52`; integração remota #7, versão entregue para teste `102408e3ee9c136d6ca4e0ce1aa623579ceb1040`. Em 08/12 o usuário respondeu "tudo ok agora!" após o comando de compilação/inicialização. Aprovação geral por relato; não há log do SHA local, relatório automatizado ou confirmação individual de cada recurso.
+- Preservar menu gráfico em pergaminho, presets e FPS, /gfx e /pass, painel PT-BR e tema nativo com controles no rodapé. Não reabrir o layout aprovado sem novo defeito reproduzido.
+- Ambiente ativo: `D:\PROJETOS\RO3\RO3Emu-Codigo`, cliente `ROO_PC-TESTE`, dados `RO3Emu-TESTE`; SDK 11.0.100 (latestPatch), executáveis net10.0. Portas teste HTTP 5390, micro 20001, jogo 33102, painel 5391.
+- **Próxima etapa:** rodar a validação automatizada do servidor e setup em fixtures, com registro de SHA e resultados TRX, pelo novo modo `-SomenteValidar` do iniciador. Não iniciar o jogo, não aplicar DLLs e não migrar banco nesse modo. Depois registrar os resultados reais e resolver somente falhas reproduzidas. Os testes manuais específicos de movimentação/voo, buffs, persistência e menu permanecem a conferir. Não habilitar MapLoops experimental nem promover instalação principal sem autorização.
+- Ler também [01_AMBIENTE_E_INSTALACAO.md](01_AMBIENTE_E_INSTALACAO.md), [02_BUGS_E_CODIGO.md](02_BUGS_E_CODIGO.md), [03_TESTE_SEPARADO.md](03_TESTE_SEPARADO.md), [04_GITHUB_ROADMAP.md](04_GITHUB_ROADMAP.md), [05_WEB_PANEL_E_TESTES.md](05_WEB_PANEL_E_TESTES.md). Regras upstream em [AGENTS.md](../../AGENTS.md).
 
 ## Objetivos e ordem de execução
 
@@ -66,9 +74,9 @@ Posteriormente, foram criadas cópias locais de teste e uma compilação anterio
 - **Estado:** fork confirmado; documentação publicada na branch `dev/ro3-stabilization`.
 - Estratégia: manter `main` sincronizável com o autor; documentar e desenvolver mudanças próprias numa branch `dev/ro3-stabilization`, preservando a distinção entre upstream e código customizado.
 
-## Para retomar em outro chat
+## Para retomar em outro chat — prompt fixo
 
-> Estamos trabalhando no Ragnarok 3 / RO3Emu em Windows 11. Leia os cinco arquivos `.md` deste projeto como fonte do estado atual. Cliente oficial (22,6 GB) e servidor local funcionaram em `D:\PROJETOS\RO3`. Objetivo imediato: bugs e versões de teste acompanhando o upstream; conteúdo próprio apenas depois de estabilizar. Já existem cópias de teste e o usuário mostrou duas capturas do jogo rodando após executar o script de compilação; confirmar SHA exato da build antes de atribuir alterações ao commit. Dano da Rajada de Flechas mostrou 1263 + 1262 = 2525; spam visual das teclas 1 e 4 permanece. Tooltip de Double Strafe mostra recarga 0.0 s; cooldown visual ausente é relatado em outras skills, ainda não identificadas por ID. Não invente conclusão de testes, não baixe novamente o cliente e não exponha o servidor online agora.
+> Continue o projeto RO3Emu (Ragnarok 3) no fork https://github.com/riquepaschoalleto/ro3emu-server. Consulte a branch ativa indicada no GitHub e leia integralmente AGENTS.md e docs/PROJETO/00_START_HERE.md, seguindo os demais MDs vinculados, antes de agir. Use os MDs como fonte de regras, decisões, estado e próxima etapa; confira o upstream aethai/ro3emu-server e o estado real do fork. Continue exatamente de onde paramos, sem reabrir etapas aprovadas, sem inventar testes ou sobrescrever a instalação principal. Preserve as personalizações, registre cada entrega nos MDs pertinentes e forneça os comandos PowerShell necessários. Não promova código personalizado para a main sem minha autorização.
 
 ## Sincronização upstream concluída no GitHub — 23/10/2026
 

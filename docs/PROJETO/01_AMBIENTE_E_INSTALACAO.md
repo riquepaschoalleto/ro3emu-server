@@ -106,3 +106,7 @@ Nenhuma verificação atual do SDK instalado foi enviada pelo usuário após o c
 O `global.json` do commit oficial `d3dd975413458e0758946e2dc9b0a3c960a9c2bc` exige **SDK 11.0.100 (`latestPatch`)** para compilar; os projetos de servidor e gerenciador continuam visando `net10.0`. As instruções anteriores com SDK 10 descrevem a época em que foram escritas. Verificar `dotnet --list-sdks` no PC antes de testar.
 
 A versão oficial recente migra o banco para schema 5. Utilizar **somente** o cliente `ROO_PC-TESTE` e dados `RO3Emu-TESTE`. Fazer cópia completa de `ro3emu.db` junto de `ro3emu.db-wal` e `ro3emu.db-shm` quando existirem, com servidor parado. Restaurar a cópia anterior para voltar à versão antiga. Nunca experimentar migração nos dados principais.
+
+## Ambiente ativo — 08/12/2026
+
+A branch ativa é `integration/upstream-732-20261129`, com upstream #958. O fork e as três pastas de TESTE estão em uso: código `D:\PROJETOS\RO3\RO3Emu-Codigo`, cliente `ROO_PC-TESTE`, dados `RO3Emu-TESTE`. SDK exigido: 11.0.100 (latestPatch); os projetos executáveis mantêm net10.0. O usuário informou sucesso geral após a compilação e início do ambiente TESTE em 08/12. Não foi fornecida a saída do SDK ou hash da build dessa sessão. Instruções antigas de SDK 10/branch estável acima são históricas. Portas TESTE: 5390, 20001, 33102 e 5391. O modo -SomenteValidar do iniciador apenas compila e testa, sem iniciar o jogo ou modificar os dados do jogo.

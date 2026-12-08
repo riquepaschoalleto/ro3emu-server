@@ -122,3 +122,7 @@ ATENCAO: nenhuma dessas alteracoes confirma a correcao visual das animacoes [1]/
 **Evidência do usuário após a integração #358:** os testes reais no jogo indicaram que ataque básico [1], Double Strafe/Rajada [4] e cooldowns visuais passaram a funcionar corretamente. A habilidade Double Strafe Nv.10 havia mostrado recarga 0.0 s no tooltip; não se deve adicionar CD artificial. O relato não equivale a medição automática de rede nem garante que a versão #642 esteja sem regressões.
 
 A atualização oficial até PR #642 inclui alterações amplas em dano, modos de skill, perks, áreas de efeito e sistema de aggro. Regressão para o teste isolado: confirmar ritmo normal de [1]/[4], dano em dois hits, CDs apenas quando positivos, auto-battle, builds, habilidades da barra, logout e persistência. Registrar SHA e resultados reais antes de declarar aprovação.
+
+## Estado após #958 — 08/12/2026
+
+O usuário informou "tudo ok agora!" após executar o iniciador da versão TESTE. Registrar como aprovação geral por relato, não como comprovação de todos os casos. O erro CA2249 foi corrigido em 4be1eb41; o menu gráfico em pergaminho foi revisado em 9f6a9d6b. Não reabrir a implementação visual aprovada sem novo problema reproduzido. O upstream #958 corrige ressincronização de caminhada, voo, expiração de controle e deslocamento por habilidade; a revisão do código remoto não comprova ausência de regressões locais. Próxima etapa: testes automatizados (fixtures) e depois verificar casos específicos que falharem ou permanecerem não testados. Não inventar novo bug.

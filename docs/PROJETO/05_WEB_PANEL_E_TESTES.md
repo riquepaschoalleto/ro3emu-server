@@ -120,3 +120,7 @@ Esta revisão incorpora o código oficial `d3dd975413458e0758946e2dc9b0a3c960a9c
 **Novo requisito:** SDK **.NET 11.0.100** para compilar o código, mantendo binário `net10.0`. A release v1.0.37 exige uma migração para schema SQLite 5. O script de TESTE faz cópia pre-migração do conjunto DB/WAL/SHM com os processos parados; não substitui nem migra o banco principal. Executar `powershell -NoProfile -ExecutionPolicy Bypass -File "D:\PROJETOS\RO3\RO3Emu-Codigo\scripts\INICIAR_RO3_TESTE_WEB.ps1" -Branch integration/upstream-642-20261128` para validar a integração isolada (sem executar com pastas principais).
 
 **Estado da validação:** merge feito no GitHub; build, CI do fork, inicialização real, tradução/UI, migração e combate na instalação de teste ainda não foram confirmados. Não declarar pronto para produção antes desses resultados.
+
+## Painel e testes — estado atual 08/12/2026
+
+A integração até #958 está na branch `integration/upstream-732-20261129`. O usuário relatou sucesso geral após a compilação/inicialização, mas não apresentou verificação individual das páginas, idioma, tema, login GM ou ícones. Preservar personalização PT-BR e preferências no rodapé. O comando atual usa SDK .NET 11 e verifica o ancestral 6bb72e23. O novo modo `-SomenteValidar` compila o painel como dependência do servidor e executa as suítes automatizadas de servidor e setup com fixtures; não inicia o painel real nem substitui sua validação manual. Instruções anteriores de branch e SDK são históricas.

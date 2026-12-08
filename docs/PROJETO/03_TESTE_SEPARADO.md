@@ -99,3 +99,18 @@ Registrar data, commit SHA, resultado de compilação, erros, logs e comparaçã
 A branch `integration/upstream-642-20261128` preserva as instalações existentes; NÃO equivale a autorização para atualizar o servidor principal. Para testar antes de integrar em `dev/ro3-stabilization`, executar o iniciador isolado com `-Branch integration/upstream-642-20261128` no Windows e somente depois de instalar o SDK .NET 11. O script confirma a ancestralidade do commit oficial #642 e copia banco de TESTE com seus arquivos WAL/SHM, se presentes.
 
 Após executar, registrar o SHA da build, os resultados do dotnet build/test (sem e com dados do cliente), a versão do cliente de teste e a evidência de migração/reinício. Repetir login, idiomas e tema do painel, combate [1]/[4], cooldowns, habilidades, missão, inventário, personagem e persistência. Só considerar a promoção para `dev/ro3-stabilization` após os testes, preservando também o backup e a branch anterior.
+
+## Validação da integração #958 — 08/12/2026
+
+| Data | Upstream SHA | Fork SHA | Build / inicialização | Evidência | Decisão |
+|---|---|---|---|---|---|
+| 08/12/2026 | 6bb72e23 | 102408e3 (versão entregue) | Sucesso geral relatado | "tudo ok agora!" | Manter branch TESTE; validação individual pendente |
+
+Novo modo de validação automatizada, sem iniciar o jogo ou o servidor de TESTE, sem migração e sem aplicar DLLs:
+
+```powershell
+Set-Location "D:\PROJETOS\RO3\RO3Emu-Codigo"
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\INICIAR_RO3_TESTE_WEB.ps1" -Branch "integration/upstream-732-20261129" -SomenteValidar
+```
+
+Atualizar o código antes de usar o modo novo. Compila os quatro projetos, registra SHA do código e SHA256 da DLL compilada, roda Ro3Emu.Tests e Ro3Emu.Setup.Tests com Category!=Slow e RO3EMU_NO_CLIENT_DATA=1. Testes podem criar servidores temporários com dados sintéticos, não o servidor do jogo. Resultados JSON e TRX ficam em RO3Emu-TESTE\validation-results. Não confundir hash compilado com DLL carregada; testes in-game continuam separados. Não publicar logs/relatórios privados no GitHub.

@@ -1,11 +1,13 @@
 # RO3Emu - testa o upstream e o painel web sem tocar na instalacao principal.
 # Uso: powershell -ExecutionPolicy Bypass -File "D:\PROJETOS\RO3\RO3Emu-Codigo\scripts\INICIAR_RO3_TESTE_WEB.ps1"
 # Opcional: -ContaGM NOME_DA_CONTA (login da conta, nao nome do personagem).
+# -SomenteValidar compila e roda testes sinteticos; nao inicia jogo/servidor de TESTE nem altera o banco.
 param(
     [string]$BaseDir = 'D:\PROJETOS\RO3',
     [string]$ContaGM,
     [ValidateSet('dev/ro3-stabilization', 'integration/upstream-642-20261128', 'integration/upstream-732-20261129')]
-    [string]$Branch = 'dev/ro3-stabilization'
+    [string]$Branch = 'integration/upstream-732-20261129',
+    [switch]$SomenteValidar
 )
 $ErrorActionPreference = 'Stop'
 
@@ -69,7 +71,7 @@ $upstream = if ($Branch -eq 'integration/upstream-732-20261129') { '6bb72e23ca47
 VerifyExit 'Confirmacao do upstream sincronizado'
 
 $db = Join-Path $dados 'data\ro3emu.db'
-if (Test-Path -LiteralPath $db -PathType Leaf) {
+if (!$SomenteValidar -and (Test-Path -LiteralPath $db -PathType Leaf)) {
     # Preservar o banco antes de qualquer migracao upstream.
     # Preservar o conjunto SQLite, inclusive WAL/SHM quando existirem, com o servidor parado.
     $backupDir = Join-Path $dados 'backups-before-upstream'
@@ -101,6 +103,51 @@ try {
 }
 if (!(Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "Executavel do gerenciador compilado nao encontrado: $executable"
+}
+
+if ($SomenteValidar) {
+    # A separate validation run: only fixture data, no real game data or launcher.
+    $resultDir = Join-Path $dados ("validation-results\{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $resultDir -ErrorAction Stop | Out-Null
+    $sha = (& git -C $repo rev-parse HEAD).Trim()
+    VerifyExit 'Identificacao do commit'
+    $hooksDll = Join-Path $repo 'src\Ro3Emu.ClientHooks\bin\Release\netstandard2.1\Ro3Emu.ClientHooks.dll'
+    $receipt = [ordered]@{
+        Commit = $sha
+        Upstream = $upstream
+        Branch = $Branch
+        Compilacao = 'Concluida'
+        ClientHooksSHA256 = (Get-FileHash -LiteralPath $hooksDll -Algorithm SHA256).Hash
+        TestesServidor = 'Pendente'
+        TestesSetup = 'Pendente'
+        Inicializacao = 'Nao executada'
+        BancoTeste = 'Nao migrado por este comando'
+    }
+    $receiptFile = Join-Path $resultDir 'validacao.json'
+    $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptFile -Encoding UTF8
+    $oldNoClientData = $env:RO3EMU_NO_CLIENT_DATA
+    $env:RO3EMU_NO_CLIENT_DATA = '1'
+    Push-Location -LiteralPath $repo
+    try {
+        foreach ($suite in @(
+            @{ Project = 'Ro3Emu.Tests'; Key = 'TestesServidor'; Report = 'server.trx' },
+            @{ Project = 'Ro3Emu.Setup.Tests'; Key = 'TestesSetup'; Report = 'setup.trx' }
+        )) {
+            $receipt[$suite.Key] = 'Em execucao'
+            $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptFile -Encoding UTF8
+            & dotnet test (Join-Path $repo ("tests\" + $suite.Project)) -c Release --nologo --filter 'Category!=Slow' --logger ("trx;LogFileName=" + $suite.Report) --results-directory $resultDir
+            $testExit = $LASTEXITCODE
+            $receipt[$suite.Key] = if ($testExit -eq 0) { 'Concluido sem erro' } else { "Falhou (exit code $testExit)" }
+            $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptFile -Encoding UTF8
+            if ($testExit -ne 0) { throw "Testes $($suite.Project) falharam. Relatorios: $resultDir" }
+        }
+    } finally {
+        Pop-Location
+        $env:RO3EMU_NO_CLIENT_DATA = $oldNoClientData
+    }
+    Write-Host "Validacao automatizada concluida. Relatorios: $resultDir" -ForegroundColor Green
+    Write-Host "Nenhum jogo ou servidor de TESTE iniciado. Validacao in-game e instalacao de DLLs nao realizadas." -ForegroundColor Cyan
+    return
 }
 
 if ([string]::IsNullOrWhiteSpace($ContaGM)) {
